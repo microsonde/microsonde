@@ -1,0 +1,49 @@
+openapi: 3.0.4
+
+info:
+  title: Microsonde API
+  description: API Specification for Microsonde API
+  version: 0.0.1
+
+tags:
+  - name: public
+    description: Public endpoints that do not require authentication
+
+paths:
+  /health/live:
+    get:
+      tags:
+        - public
+      summary: Liveness healthcheck
+      responses:
+        "200":
+          description: Success
+        "503":
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /health/ready:
+    get:
+      tags:
+        - public
+      summary: Readiness healthcheck
+      responses:
+        "200":
+          description: Success
+        "503":
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+components:
+  schemas:
+    ErrorResponse:
+      type: object
+      properties:
+        message:
+          type: string
+      required:
+        - message
