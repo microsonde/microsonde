@@ -24,6 +24,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+
   /health/ready:
     get:
       tags:
@@ -38,8 +39,108 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+
+  /v1/agent/heartbeat:
+    post:
+      tags:
+        - agent
+      summary: Record server heartbeat and optional metrics
+      description: Updates the component status
+      security:
+        - AgentBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HeartbeatRequest"
+      responses:
+        "200":
+          description: Heartbeat accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HeartbeatResponse"
+        "401":
+          description: Missing or invalid agent API token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
 components:
   schemas:
+    HeartbeatRequest:
+      type: object
+      required:
+        - agent_version
+      properties:
+        agent_version:
+          type: string
+          example: "0.1.0"
+        hostname:
+          type: string
+          example: "web-prod-01"
+        os:
+          type: string
+          example: "linux"
+        arch:
+          type: string
+          example: "amd64"
+        uptime_sec:
+          type: integer
+          format: int64
+          example: 86420
+        metrics:
+          $ref: "#/components/schemas/SystemMetrics"
+
+    SystemMetrics:
+      type: object
+      description: Optional telemetry payload; omitted in the heartbeat-only MVP
+      properties:
+        cpu_percent:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 100
+          example: 23.4
+        mem_used_bytes:
+          type: integer
+          format: int64
+          example: 4294967296
+        mem_total_bytes:
+          type: integer
+          format: int64
+          example: 17179869184
+
+    HeartbeatResponse:
+      type: object
+      required:
+        - status
+        - next_interval_sec
+      properties:
+        status:
+          type: string
+          enum:
+            - ok
+          example: "ok"
+        next_interval_sec:
+          type: integer
+          description: Server-controlled interval (in seconds) until the next expected heartbeat
+          example: 30
+
     ErrorResponse:
       type: object
       properties:

@@ -20,10 +20,75 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Defines values for HeartbeatResponseStatus.
+const (
+	Ok HeartbeatResponseStatus = "ok"
+)
+
+// Valid indicates whether the value is a known member of the HeartbeatResponseStatus enum.
+func (e HeartbeatResponseStatus) Valid() bool {
+	switch e {
+	case Ok:
+		return true
+	default:
+		return false
+	}
+}
+
 // ErrorResponse defines model for ErrorResponse.
 type ErrorResponse struct {
 	Message string `json:"message"`
 }
+
+// HeartbeatRequest defines model for HeartbeatRequest.
+type HeartbeatRequest struct {
+	// AgentVersion Example: 0.1.0
+	AgentVersion string `json:"agent_version"`
+
+	// Arch Example: amd64
+	Arch *string `json:"arch,omitempty"`
+
+	// Hostname Example: web-prod-01
+	Hostname *string `json:"hostname,omitempty"`
+
+	// Metrics Optional telemetry payload; omitted in the heartbeat-only MVP
+	Metrics *SystemMetrics `json:"metrics,omitempty"`
+
+	// Os Example: linux
+	Os *string `json:"os,omitempty"`
+
+	// UptimeSec Example: 86420
+	UptimeSec *int64 `json:"uptime_sec,omitempty"`
+}
+
+// HeartbeatResponse defines model for HeartbeatResponse.
+type HeartbeatResponse struct {
+	// NextIntervalSec Server-controlled interval (in seconds) until the next expected heartbeat
+	//
+	// Example: 30
+	NextIntervalSec int `json:"next_interval_sec"`
+
+	// Status Example: ok
+	Status HeartbeatResponseStatus `json:"status"`
+}
+
+// HeartbeatResponseStatus Example: ok
+type HeartbeatResponseStatus string
+
+// SystemMetrics Optional telemetry payload; omitted in the heartbeat-only MVP
+type SystemMetrics struct {
+	// CpuPercent Example: 23.4
+	CpuPercent *float64 `json:"cpu_percent,omitempty"`
+
+	// MemTotalBytes Example: 17179869184
+	MemTotalBytes *int64 `json:"mem_total_bytes,omitempty"`
+
+	// MemUsedBytes Example: 4294967296
+	MemUsedBytes *int64 `json:"mem_used_bytes,omitempty"`
+}
+
+// PostV1AgentHeartbeatJSONRequestBody defines body for PostV1AgentHeartbeat for application/json ContentType.
+type PostV1AgentHeartbeatJSONRequestBody = HeartbeatRequest
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
@@ -33,6 +98,9 @@ type ServerInterface interface {
 	// GetHealthReady Readiness healthcheck
 	// (GET /health/ready)
 	GetHealthReady(w http.ResponseWriter, r *http.Request)
+	// PostV1AgentHeartbeat Record server heartbeat and optional metrics
+	// (POST /v1/agent/heartbeat)
+	PostV1AgentHeartbeat(w http.ResponseWriter, r *http.Request)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -63,6 +131,20 @@ func (siw *ServerInterfaceWrapper) GetHealthReady(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetHealthReady(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PostV1AgentHeartbeat operation middleware
+func (siw *ServerInterfaceWrapper) PostV1AgentHeartbeat(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PostV1AgentHeartbeat(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -194,6 +276,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/health/live", wrapper.GetHealthLive)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/health/ready", wrapper.GetHealthReady)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/agent/heartbeat", wrapper.PostV1AgentHeartbeat)
 
 	return m
 }
@@ -256,6 +339,70 @@ func (response GetHealthReady503JSONResponse) VisitGetHealthReadyResponse(w http
 	return err
 }
 
+type PostV1AgentHeartbeatRequestObject struct {
+	Body *PostV1AgentHeartbeatJSONRequestBody
+}
+
+type PostV1AgentHeartbeatResponseObject interface {
+	VisitPostV1AgentHeartbeatResponse(w http.ResponseWriter) error
+}
+
+type PostV1AgentHeartbeat200JSONResponse HeartbeatResponse
+
+func (response PostV1AgentHeartbeat200JSONResponse) VisitPostV1AgentHeartbeatResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PostV1AgentHeartbeat401JSONResponse ErrorResponse
+
+func (response PostV1AgentHeartbeat401JSONResponse) VisitPostV1AgentHeartbeatResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PostV1AgentHeartbeat429JSONResponse ErrorResponse
+
+func (response PostV1AgentHeartbeat429JSONResponse) VisitPostV1AgentHeartbeatResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PostV1AgentHeartbeat503JSONResponse ErrorResponse
+
+func (response PostV1AgentHeartbeat503JSONResponse) VisitPostV1AgentHeartbeatResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 	// GetHealthLive Liveness healthcheck
@@ -264,6 +411,9 @@ type StrictServerInterface interface {
 	// GetHealthReady Readiness healthcheck
 	// (GET /health/ready)
 	GetHealthReady(ctx context.Context, request GetHealthReadyRequestObject) (GetHealthReadyResponseObject, error)
+	// PostV1AgentHeartbeat Record server heartbeat and optional metrics
+	// (POST /v1/agent/heartbeat)
+	PostV1AgentHeartbeat(ctx context.Context, request PostV1AgentHeartbeatRequestObject) (PostV1AgentHeartbeatResponseObject, error)
 }
 
 // StrictHandlerFunc and StrictMiddlewareFunc are type aliases rather than
@@ -356,18 +506,57 @@ func (sh *strictHandler) GetHealthReady(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
+// PostV1AgentHeartbeat operation middleware
+func (sh *strictHandler) PostV1AgentHeartbeat(w http.ResponseWriter, r *http.Request) {
+	var request PostV1AgentHeartbeatRequestObject
+
+	var body PostV1AgentHeartbeatJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PostV1AgentHeartbeat(ctx, request.(PostV1AgentHeartbeatRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PostV1AgentHeartbeat")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PostV1AgentHeartbeatResponseObject); ok {
+		if err := validResponse.VisitPostV1AgentHeartbeatResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // Base64 encoded, compressed with deflate, json marshaled OpenAPI spec.
 // Stored as a slice of fixed-width chunks rather than one concatenated
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"1JNBb9swDIX/isDtaMTeul1062HYAmxA0B6HHFSZidXZokbSAYLC/32gkrRYc9iuPVkgnx/1PUJPEGkq",
-	"lDGrgH8CiQNOoR6/MBPfoRTKglYoTAVZE9b2hCJhXxt6LAgeRDnlPSxLA4y/58TYg//5LNw2FyE9PGJU",
-	"WEyZ8o7Mo0eJnIomyuDhdrN29wVj2qUYrOZ2xO5HikxCuUd3u1lDA5p0NMOrxgFZTk7dqlt9gKUBKphD",
-	"SeDhZtWtPkEDJehQUdoBw6hDO6ZD5dmj2sdo6/B1Dx6+on6rsu+mMsRTMtXhY9ddQ9zPMaKIDf/c3Vg/",
-	"UlbM1TyUMp7Z2keh/BK+nd4z7sDDu/ZlO+2pK+3fe6khvpqLfEB2aLq6DZmnKfARPNjdM4q4E3EcMP6y",
-	"HMNebFVlfhhThK39dAmFMfTHf6dyV2VvNBa7fPqvXJbn4musTdU4zH2hlFWcDkFdTy6TuvN7cGHWAbOe",
-	"CaGBHCYEfxmwbJc/AwA=",
+	"1FZNb+M2EP0rxLSHFlBsyXGTWD1lgaIJ0KBBgu4lMAyanFjcFT+WHLkRAv33gpQ/otiL5LBYdG82NZqP",
+	"9+Y96hmE1c4aNBSgfIYgKtQ8/fzDe+vvMDhrAsYD561DTwrTY40h8FV6QK1DKCGQV2YFXZeBxy+N8iih",
+	"fNgFzrNtoF1+QkHQZXCF3NMSOd3hlwYDHZbhKzS0WKMPypp4gE9cuzqmyUfFKIfsdfkMuBfVMJRreTY9",
+	"FlrZQIZrHIb/i8sT5608yYtjL2kkr0Rq72ePj1DCT+M9jOMNhuP7NhDqm01wl4ENwzK1Ms3TsQKNI6Vx",
+	"EVAMXrg4m07yDB6t15ygBGXo5VTKEK7QHxAwhPANGr5Gt8EnWsQKfs3rbWcSg/DKUaIG7tGv0Z8Ia8jb",
+	"ukbJtvHsF2VYQGGNDL+yxpCqGVXIYlKGTw4FoWTVtgvI9jOf5ofzZRCIU9OjaRodh7SfYf7itfg/e2Mx",
+	"N0myI7MdA2lI58H0f6cfvGaENcYNaZnjbW25/J1ZrYgSHmns3aAn1tQtu/l4C9kruIVrFg69QEODFZic",
+	"jqYvNkDaZlkjZKD5k9IRiSLPM9DK9P/24JlGL3vsNOoFWeL1YtkSDleyOC/OZxdns+Ji+o4963M1AeWR",
+	"VNPJbDo7O5/Mzt63sa/wjkfKPNpDoC9vr9m9Q6EeleDxjD1az26U8DZYI5Fd3l7HEorSIhw82HkJ5KN8",
+	"VCRhOjTcKSjhdJSPYoOOU5XmGVfIa6rGtVonVawwERK5SsWvJZTwJ9JVCvsrRmXgNzJKGSZ5fkQrjRAY",
+	"kiv8lp8mxq2hDdvcuXoz2/hT6G2vN5W3LGfo2QnEYxplGOMS7KHRmvsWSoi9GwyB9ROLCkXSEF+FqBbX",
+	"LGslYB5f2oLikcv2bVTuUtgPCktsXr0Xl3UxTm473ntZdFLb32zDmv84yQlDcoRdz2xnSkMsb22gj8Vl",
+	"zH31wiZ9f21+sLL9ZmAd3Mnd0DjJN9gdJ/Nb1/86YbsgxoVARyjjzkzz4vvtzI0KQZkVs54ps+a1kixx",
+	"H22Gkf2MJrU0mX2/lu44IauVVvFWFYgS5f9ASigar6iF8uEZ0gZ/QO7RXzZUQfkw7+ZDuQnrJQt9lmpP",
+	"s5HMbq/Y7QfYXoUJ+SjCbnf2Wm+3SagMjXRWGYrC48SkZcYS26w34w1VaGiDDWTQfxxuVd7Nu/8GAA==",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

@@ -9,6 +9,7 @@ import (
 
 type StrictServer struct {
 	HealthSvc *service.Health
+	AgentSvc  *service.AgentService
 }
 
 func (s *StrictServer) GetHealthLive(_ context.Context, _ GetHealthLiveRequestObject) (GetHealthLiveResponseObject, error) {
@@ -29,4 +30,8 @@ func (s *StrictServer) GetHealthReady(ctx context.Context, _ GetHealthReadyReque
 	}
 
 	return GetHealthReady200Response{}, nil
+}
+
+func (s *StrictServer) PostV1AgentHeartbeat(ctx context.Context, _ PostV1AgentHeartbeatRequestObject) (PostV1AgentHeartbeatResponseObject, error) {
+	return nil, fmt.Errorf("not implemented")
 }

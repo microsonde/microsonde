@@ -60,9 +60,11 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 	}
 
 	healthSvc := service.NewHealth(dbConn)
+	agentSvc := service.NewAgentService()
 
 	strictHandler := api.NewStrictHandler(&api.StrictServer{
 		HealthSvc: healthSvc,
+		AgentSvc:  agentSvc,
 	}, nil)
 
 	requestLogger := middleware.RequestLogger(logger)
