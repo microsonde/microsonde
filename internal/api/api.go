@@ -32,6 +32,6 @@ func (s *StrictServer) GetHealthReady(ctx context.Context, _ GetHealthReadyReque
 	return GetHealthReady200Response{}, nil
 }
 
-func (s *StrictServer) PostV1AgentHeartbeat(ctx context.Context, _ PostV1AgentHeartbeatRequestObject) (PostV1AgentHeartbeatResponseObject, error) {
+func (s *StrictServer) PostV1AgentHeartbeat(ctx context.Context, req PostV1AgentHeartbeatRequestObject) (PostV1AgentHeartbeatResponseObject, error) {
 	return nil, fmt.Errorf("not implemented")
 }

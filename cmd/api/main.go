@@ -10,7 +10,9 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
+	"github.com/ekazakas/timewheel"
 	"github.com/microsonde/microsonde/internal/api"
 	"github.com/microsonde/microsonde/internal/api/middleware"
 	"github.com/microsonde/microsonde/internal/config"
@@ -44,6 +46,11 @@ func main() {
 }
 
 func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err error) {
+	swagger, err := api.GetSpec()
+	if err != nil {
+		return fmt.Errorf("loading swagger spec: %w", err)
+	}
+
 	dbConn, err := initDB(cfg.DB)
 	if err != nil {
 		return fmt.Errorf("init db: %w", err)
@@ -54,13 +61,23 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 		}
 	}()
 
-	swagger, err := api.GetSpec()
-	if err != nil {
-		return fmt.Errorf("loading swagger spec: %w", err)
-	}
+	wheel := timewheel.NewTimingWheel[int](time.Second, 60, time.Now())
+	clock := timewheel.NewTickerClock(500 * time.Millisecond)
+
+	out := make(chan int)
+
+	engine := timewheel.NewEngine(wheel, clock, out)
+
+	errCh := make(chan error, 2)
+
+	go func() {
+		if err := engine.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			errCh <- fmt.Errorf("timewheel engine: %w", err)
+		}
+	}()
 
 	healthSvc := service.NewHealth(dbConn)
-	agentSvc := service.NewAgentService()
+	agentSvc := service.NewAgentService(engine)
 
 	strictHandler := api.NewStrictHandler(&api.StrictServer{
 		HealthSvc: healthSvc,
@@ -86,30 +103,33 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.Http.ShutdownTimeout)
 		defer cancel()
 
-		logger.InfoContext(ctx, "Stopping Otto server")
+		logger.InfoContext(ctx, "Stopping Microsonde server")
 
 		healthSvc.Toggle(false)
 
-		if err := server.Shutdown(ctx); err != nil {
-			logger.Error("HTTP shutdown error", "error", err)
+		if sErr := server.Shutdown(ctx); sErr != nil {
+			err = errors.Join(err, fmt.Errorf("server shutdown: %w", sErr))
 		}
 
-		logger.InfoContext(ctx, "Stopped Otto server")
+		logger.InfoContext(ctx, "Stopped Microsonde server")
 	}()
 
 	go func() {
 		healthSvc.Toggle(true)
 
 		if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("HTTP server error", "error", err)
+			errCh <- fmt.Errorf("http server: %w", err)
 		}
 	}()
 
-	logger.Info("Started Otto server", "address", cfg.Http.Address)
+	logger.Info("Started Microsonde server", "address", cfg.Http.Address)
 
-	<-ctx.Done()
-
-	return nil
+	select {
+	case err := <-errCh:
+		return err
+	case <-ctx.Done():
+		return nil
+	}
 }
 
 func initDB(cfg config.DB) (*sql.DB, error) {

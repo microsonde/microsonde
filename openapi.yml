@@ -2,7 +2,7 @@ openapi: 3.0.4
 
 info:
   title: Microsonde API
-  description: API Specification for Microsonde API
+  description: API Specification for Microsonde APIz
   version: 0.0.1
 
 tags:
