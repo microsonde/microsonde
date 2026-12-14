@@ -11,29 +11,17 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"path"
 	"strings"
 
+	"uuid"
+
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/oapi-codegen/runtime"
 )
-
-// Defines values for HeartbeatResponseStatus.
-const (
-	Ok HeartbeatResponseStatus = "ok"
-)
-
-// Valid indicates whether the value is a known member of the HeartbeatResponseStatus enum.
-func (e HeartbeatResponseStatus) Valid() bool {
-	switch e {
-	case Ok:
-		return true
-	default:
-		return false
-	}
-}
 
 // ErrorResponse defines model for ErrorResponse.
 type ErrorResponse struct {
@@ -42,53 +30,716 @@ type ErrorResponse struct {
 
 // HeartbeatRequest defines model for HeartbeatRequest.
 type HeartbeatRequest struct {
+	// AgentId Example: 65e1e953-3fa9-423d-a142-eaa83c67cb15
+	AgentId UUID `json:"agent_id"`
+
 	// AgentVersion Example: 0.1.0
 	AgentVersion string `json:"agent_version"`
 
 	// Arch Example: amd64
 	Arch *string `json:"arch,omitempty"`
 
+	// GracePeriod Example: 5000000000
+	GracePeriod int64 `json:"grace_period"`
+
 	// Hostname Example: web-prod-01
 	Hostname *string `json:"hostname,omitempty"`
 
-	// Metrics Optional telemetry payload; omitted in the heartbeat-only MVP
-	Metrics *SystemMetrics `json:"metrics,omitempty"`
+	// Interval Example: 30000000000
+	Interval int64          `json:"interval"`
+	Metrics  *SystemMetrics `json:"metrics,omitempty"`
 
 	// Os Example: linux
 	Os *string `json:"os,omitempty"`
 
-	// UptimeSec Example: 86420
-	UptimeSec *int64 `json:"uptime_sec,omitempty"`
+	// Uptime Example: 60000000000
+	Uptime *int64 `json:"uptime,omitempty"`
 }
 
 // HeartbeatResponse defines model for HeartbeatResponse.
 type HeartbeatResponse struct {
-	// NextIntervalSec Server-controlled interval (in seconds) until the next expected heartbeat
-	//
-	// Example: 30
-	NextIntervalSec int `json:"next_interval_sec"`
-
-	// Status Example: ok
-	Status HeartbeatResponseStatus `json:"status"`
+	// Backoff Example: 0
+	Backoff int64 `json:"backoff"`
 }
 
-// HeartbeatResponseStatus Example: ok
-type HeartbeatResponseStatus string
-
-// SystemMetrics Optional telemetry payload; omitted in the heartbeat-only MVP
+// SystemMetrics defines model for SystemMetrics.
 type SystemMetrics struct {
 	// CpuPercent Example: 23.4
-	CpuPercent *float64 `json:"cpu_percent,omitempty"`
+	CpuPercent float64 `json:"cpu_percent"`
 
 	// MemTotalBytes Example: 17179869184
-	MemTotalBytes *int64 `json:"mem_total_bytes,omitempty"`
+	MemTotalBytes int64 `json:"mem_total_bytes"`
 
 	// MemUsedBytes Example: 4294967296
-	MemUsedBytes *int64 `json:"mem_used_bytes,omitempty"`
+	MemUsedBytes int64 `json:"mem_used_bytes"`
 }
+
+// UUID Example: 65e1e953-3fa9-423d-a142-eaa83c67cb15
+type UUID = uuid.UUID
 
 // PostV1AgentHeartbeatJSONRequestBody defines body for PostV1AgentHeartbeat for application/json ContentType.
 type PostV1AgentHeartbeatJSONRequestBody = HeartbeatRequest
+
+// RequestEditorFn is the function signature for the RequestEditor callback function
+type RequestEditorFn func(ctx context.Context, req *http.Request) error
+
+// Doer performs HTTP requests.
+//
+// The standard http.Client implements this interface.
+type HttpRequestDoer interface {
+	Do(req *http.Request) (*http.Response, error)
+}
+
+// Client which conforms to the OpenAPI3 specification for this service.
+type Client struct {
+	// The endpoint of the server conforming to this interface, with scheme,
+	// https://api.deepmap.com for example. This can contain a path relative
+	// to the server, such as https://api.deepmap.com/dev-test, and all the
+	// paths in the swagger spec will be appended to the server.
+	Server string
+
+	// Doer for performing requests, typically a *http.Client with any
+	// customized settings, such as certificate chains.
+	Client HttpRequestDoer
+
+	// A list of callbacks for modifying requests which are generated before sending over
+	// the network.
+	RequestEditors []RequestEditorFn
+}
+
+// ClientOption allows setting custom parameters during construction
+type ClientOption func(*Client) error
+
+// Creates a new Client, with reasonable defaults
+func NewClient(server string, opts ...ClientOption) (*Client, error) {
+	// create a client with sane default values
+	client := Client{
+		Server: server,
+	}
+	// mutate client and add all optional params
+	for _, o := range opts {
+		if err := o(&client); err != nil {
+			return nil, err
+		}
+	}
+	// ensure the server URL always has a trailing slash
+	if !strings.HasSuffix(client.Server, "/") {
+		client.Server += "/"
+	}
+	// create httpClient, if not already present
+	if client.Client == nil {
+		client.Client = &http.Client{}
+	}
+	return &client, nil
+}
+
+// WithHTTPClient allows overriding the default Doer, which is
+// automatically created using http.Client. This is useful for tests.
+func WithHTTPClient(doer HttpRequestDoer) ClientOption {
+	return func(c *Client) error {
+		c.Client = doer
+		return nil
+	}
+}
+
+// WithRequestEditorFn allows setting up a callback function, which will be
+// called right before sending the request. This can be used to mutate the request.
+func WithRequestEditorFn(fn RequestEditorFn) ClientOption {
+	return func(c *Client) error {
+		c.RequestEditors = append(c.RequestEditors, fn)
+		return nil
+	}
+}
+
+// The interface specification for the client above.
+type ClientInterface interface {
+
+	// GetHealthLive Liveness healthcheck
+	//
+	// Corresponds with GET /health/live (the `GetHealthLive` operationId).
+	GetHealthLive(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetHealthReady Readiness healthcheck
+	//
+	// Corresponds with GET /health/ready (the `GetHealthReady` operationId).
+	GetHealthReady(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PostV1AgentHeartbeatWithBody Record server heartbeat and optional metrics
+	//
+	// Updates the component status.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/agent/heartbeat (the `PostV1AgentHeartbeat` operationId).
+	PostV1AgentHeartbeatWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PostV1AgentHeartbeat Record server heartbeat and optional metrics
+	//
+	// Updates the component status.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/agent/heartbeat (the `PostV1AgentHeartbeat` operationId).
+	PostV1AgentHeartbeat(ctx context.Context, body PostV1AgentHeartbeatJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+}
+
+// GetHealthLive Liveness healthcheck
+//
+// Corresponds with GET /health/live (the `GetHealthLive` operationId).
+func (c *Client) GetHealthLive(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetHealthLiveRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetHealthReady Readiness healthcheck
+//
+// Corresponds with GET /health/ready (the `GetHealthReady` operationId).
+func (c *Client) GetHealthReady(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetHealthReadyRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PostV1AgentHeartbeatWithBody Record server heartbeat and optional metrics
+//
+// Updates the component status.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/agent/heartbeat (the `PostV1AgentHeartbeat` operationId).
+func (c *Client) PostV1AgentHeartbeatWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPostV1AgentHeartbeatRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PostV1AgentHeartbeat Record server heartbeat and optional metrics
+//
+// Updates the component status.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/agent/heartbeat (the `PostV1AgentHeartbeat` operationId).
+func (c *Client) PostV1AgentHeartbeat(ctx context.Context, body PostV1AgentHeartbeatJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPostV1AgentHeartbeatRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// NewGetHealthLiveRequest constructs an http.Request for the GetHealthLive method
+func NewGetHealthLiveRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/health/live"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetHealthReadyRequest constructs an http.Request for the GetHealthReady method
+func NewGetHealthReadyRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/health/ready"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewPostV1AgentHeartbeatRequest calls the generic PostV1AgentHeartbeat builder with application/json body
+func NewPostV1AgentHeartbeatRequest(server string, body PostV1AgentHeartbeatJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPostV1AgentHeartbeatRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewPostV1AgentHeartbeatRequestWithBody constructs an http.Request for the PostV1AgentHeartbeat method, with any body, and a specified content type
+func NewPostV1AgentHeartbeatRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/agent/heartbeat"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+func (c *Client) applyEditors(ctx context.Context, req *http.Request, additionalEditors []RequestEditorFn) error {
+	for _, r := range c.RequestEditors {
+		if err := r(ctx, req); err != nil {
+			return err
+		}
+	}
+	for _, r := range additionalEditors {
+		if err := r(ctx, req); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ClientWithResponses builds on ClientInterface to offer response payloads
+type ClientWithResponses struct {
+	ClientInterface
+}
+
+// NewClientWithResponses creates a new ClientWithResponses, which wraps
+// Client with return type handling
+func NewClientWithResponses(server string, opts ...ClientOption) (*ClientWithResponses, error) {
+	client, err := NewClient(server, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return &ClientWithResponses{client}, nil
+}
+
+// WithBaseURL overrides the baseURL.
+func WithBaseURL(baseURL string) ClientOption {
+	return func(c *Client) error {
+		newBaseURL, err := url.Parse(baseURL)
+		if err != nil {
+			return err
+		}
+		c.Server = newBaseURL.String()
+		return nil
+	}
+}
+
+// ClientWithResponsesInterface is the interface specification for the client with responses above.
+type ClientWithResponsesInterface interface {
+
+	// GetHealthLiveWithResponse Liveness healthcheck
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /health/live (the `GetHealthLive` operationId).
+	GetHealthLiveWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetHealthLiveResponse, error)
+
+	// GetHealthReadyWithResponse Readiness healthcheck
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /health/ready (the `GetHealthReady` operationId).
+	GetHealthReadyWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetHealthReadyResponse, error)
+
+	// PostV1AgentHeartbeatWithBodyWithResponse Record server heartbeat and optional metrics
+	//
+	// Updates the component status.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/agent/heartbeat (the `PostV1AgentHeartbeat` operationId).
+	PostV1AgentHeartbeatWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PostV1AgentHeartbeatResponse, error)
+
+	// PostV1AgentHeartbeatWithResponse Record server heartbeat and optional metrics
+	//
+	// Updates the component status.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/agent/heartbeat (the `PostV1AgentHeartbeat` operationId).
+	PostV1AgentHeartbeatWithResponse(ctx context.Context, body PostV1AgentHeartbeatJSONRequestBody, reqEditors ...RequestEditorFn) (*PostV1AgentHeartbeatResponse, error)
+}
+
+type GetHealthLiveResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ErrorResponse
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetHealthLiveResponse) GetJSON503() *ErrorResponse {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r GetHealthLiveResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetHealthLiveResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetHealthLiveResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetHealthLiveResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetHealthReadyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *ErrorResponse
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetHealthReadyResponse) GetJSON503() *ErrorResponse {
+	return r.JSON503
+}
+
+// GetBody returns the raw response body bytes
+func (r GetHealthReadyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetHealthReadyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetHealthReadyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetHealthReadyResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type PostV1AgentHeartbeatResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *HeartbeatResponse
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *ErrorResponse
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *ErrorResponse
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *ErrorResponse
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *ErrorResponse
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PostV1AgentHeartbeatResponse) GetJSON200() *HeartbeatResponse {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r PostV1AgentHeartbeatResponse) GetJSON400() *ErrorResponse {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r PostV1AgentHeartbeatResponse) GetJSON401() *ErrorResponse {
+	return r.JSON401
+}
+
+// GetJSON429 returns the response for an HTTP 429 `application/json` response
+func (r PostV1AgentHeartbeatResponse) GetJSON429() *ErrorResponse {
+	return r.JSON429
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r PostV1AgentHeartbeatResponse) GetJSON500() *ErrorResponse {
+	return r.JSON500
+}
+
+// GetBody returns the raw response body bytes
+func (r PostV1AgentHeartbeatResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PostV1AgentHeartbeatResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PostV1AgentHeartbeatResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PostV1AgentHeartbeatResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// GetHealthLiveWithResponse Liveness healthcheck
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /health/live (the `GetHealthLive` operationId).
+func (c *ClientWithResponses) GetHealthLiveWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetHealthLiveResponse, error) {
+	rsp, err := c.GetHealthLive(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetHealthLiveResponse(rsp)
+}
+
+// GetHealthReadyWithResponse Readiness healthcheck
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /health/ready (the `GetHealthReady` operationId).
+func (c *ClientWithResponses) GetHealthReadyWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetHealthReadyResponse, error) {
+	rsp, err := c.GetHealthReady(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetHealthReadyResponse(rsp)
+}
+
+// PostV1AgentHeartbeatWithBodyWithResponse Record server heartbeat and optional metrics
+//
+// Updates the component status.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/agent/heartbeat (the `PostV1AgentHeartbeat` operationId).
+func (c *ClientWithResponses) PostV1AgentHeartbeatWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PostV1AgentHeartbeatResponse, error) {
+	rsp, err := c.PostV1AgentHeartbeatWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePostV1AgentHeartbeatResponse(rsp)
+}
+
+// PostV1AgentHeartbeatWithResponse Record server heartbeat and optional metrics
+//
+// Updates the component status.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/agent/heartbeat (the `PostV1AgentHeartbeat` operationId).
+func (c *ClientWithResponses) PostV1AgentHeartbeatWithResponse(ctx context.Context, body PostV1AgentHeartbeatJSONRequestBody, reqEditors ...RequestEditorFn) (*PostV1AgentHeartbeatResponse, error) {
+	rsp, err := c.PostV1AgentHeartbeat(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePostV1AgentHeartbeatResponse(rsp)
+}
+
+// ParseGetHealthLiveResponse parses an HTTP response from a GetHealthLiveWithResponse call
+func ParseGetHealthLiveResponse(rsp *http.Response) (*GetHealthLiveResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetHealthLiveResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 200:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetHealthReadyResponse parses an HTTP response from a GetHealthReadyWithResponse call
+func ParseGetHealthReadyResponse(rsp *http.Response) (*GetHealthReadyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetHealthReadyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 200:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePostV1AgentHeartbeatResponse parses an HTTP response from a PostV1AgentHeartbeatWithResponse call
+func ParsePostV1AgentHeartbeatResponse(rsp *http.Response) (*PostV1AgentHeartbeatResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PostV1AgentHeartbeatResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest HeartbeatResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest ErrorResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	}
+
+	return response, nil
+}
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
@@ -361,6 +1012,20 @@ func (response PostV1AgentHeartbeat200JSONResponse) VisitPostV1AgentHeartbeatRes
 	return err
 }
 
+type PostV1AgentHeartbeat400JSONResponse ErrorResponse
+
+func (response PostV1AgentHeartbeat400JSONResponse) VisitPostV1AgentHeartbeatResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PostV1AgentHeartbeat401JSONResponse ErrorResponse
 
 func (response PostV1AgentHeartbeat401JSONResponse) VisitPostV1AgentHeartbeatResponse(w http.ResponseWriter) error {
@@ -389,16 +1054,16 @@ func (response PostV1AgentHeartbeat429JSONResponse) VisitPostV1AgentHeartbeatRes
 	return err
 }
 
-type PostV1AgentHeartbeat503JSONResponse ErrorResponse
+type PostV1AgentHeartbeat500JSONResponse ErrorResponse
 
-func (response PostV1AgentHeartbeat503JSONResponse) VisitPostV1AgentHeartbeatResponse(w http.ResponseWriter) error {
+func (response PostV1AgentHeartbeat500JSONResponse) VisitPostV1AgentHeartbeatResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(503)
+	w.WriteHeader(500)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -542,21 +1207,22 @@ func (sh *strictHandler) PostV1AgentHeartbeat(w http.ResponseWriter, r *http.Req
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"1FZNb+M2EP0rxLSHFlBsyXGTWD1lgaIJ0KBBgu4lMAyanFjcFT+WHLkRAv33gpQ/otiL5LBYdG82NZqP",
-	"9+Y96hmE1c4aNBSgfIYgKtQ8/fzDe+vvMDhrAsYD561DTwrTY40h8FV6QK1DKCGQV2YFXZeBxy+N8iih",
-	"fNgFzrNtoF1+QkHQZXCF3NMSOd3hlwYDHZbhKzS0WKMPypp4gE9cuzqmyUfFKIfsdfkMuBfVMJRreTY9",
-	"FlrZQIZrHIb/i8sT5608yYtjL2kkr0Rq72ePj1DCT+M9jOMNhuP7NhDqm01wl4ENwzK1Ms3TsQKNI6Vx",
-	"EVAMXrg4m07yDB6t15ygBGXo5VTKEK7QHxAwhPANGr5Gt8EnWsQKfs3rbWcSg/DKUaIG7tGv0Z8Ia8jb",
-	"ukbJtvHsF2VYQGGNDL+yxpCqGVXIYlKGTw4FoWTVtgvI9jOf5ofzZRCIU9OjaRodh7SfYf7itfg/e2Mx",
-	"N0myI7MdA2lI58H0f6cfvGaENcYNaZnjbW25/J1ZrYgSHmns3aAn1tQtu/l4C9kruIVrFg69QEODFZic",
-	"jqYvNkDaZlkjZKD5k9IRiSLPM9DK9P/24JlGL3vsNOoFWeL1YtkSDleyOC/OZxdns+Ji+o4963M1AeWR",
-	"VNPJbDo7O5/Mzt63sa/wjkfKPNpDoC9vr9m9Q6EeleDxjD1az26U8DZYI5Fd3l7HEorSIhw82HkJ5KN8",
-	"VCRhOjTcKSjhdJSPYoOOU5XmGVfIa6rGtVonVawwERK5SsWvJZTwJ9JVCvsrRmXgNzJKGSZ5fkQrjRAY",
-	"kiv8lp8mxq2hDdvcuXoz2/hT6G2vN5W3LGfo2QnEYxplGOMS7KHRmvsWSoi9GwyB9ROLCkXSEF+FqBbX",
-	"LGslYB5f2oLikcv2bVTuUtgPCktsXr0Xl3UxTm473ntZdFLb32zDmv84yQlDcoRdz2xnSkMsb22gj8Vl",
-	"zH31wiZ9f21+sLL9ZmAd3Mnd0DjJN9gdJ/Nb1/86YbsgxoVARyjjzkzz4vvtzI0KQZkVs54ps+a1kixx",
-	"H22Gkf2MJrU0mX2/lu44IauVVvFWFYgS5f9ASigar6iF8uEZ0gZ/QO7RXzZUQfkw7+ZDuQnrJQt9lmpP",
-	"s5HMbq/Y7QfYXoUJ+SjCbnf2Wm+3SagMjXRWGYrC48SkZcYS26w34w1VaGiDDWTQfxxuVd7Nu/8GAA==",
+	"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",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

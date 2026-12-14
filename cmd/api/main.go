@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -61,23 +62,54 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 		}
 	}()
 
-	wheel := timewheel.NewTimingWheel[int](time.Second, 60, time.Now())
+	wheel := timewheel.NewTimingWheel[service.TimerPayload](time.Second, 60, time.Now())
 	clock := timewheel.NewTickerClock(500 * time.Millisecond)
 
-	out := make(chan int)
+	out := make(chan service.TimerPayload)
 
 	engine := timewheel.NewEngine(wheel, clock, out)
 
-	errCh := make(chan error, 2)
-
-	go func() {
-		if err := engine.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			errCh <- fmt.Errorf("timewheel engine: %w", err)
-		}
-	}()
-
 	healthSvc := service.NewHealth(dbConn)
 	agentSvc := service.NewAgentService(engine)
+
+	errCh := make(chan error, 2)
+
+	workerCtx, cancelWorkers := context.WithCancel(context.Background())
+	defer cancelWorkers()
+
+	var workerWg sync.WaitGroup
+
+	workerWg.Go(func() {
+		if err := engine.Run(workerCtx); err != nil && !errors.Is(err, context.Canceled) {
+			errCh <- fmt.Errorf("timewheel engine: %w", err)
+		}
+	})
+
+	workerWg.Go(func() {
+		for {
+			select {
+			case <-workerCtx.Done():
+				for {
+					select {
+					case p, ok := <-out:
+						if !ok {
+							return
+						}
+
+						agentSvc.OnExpire(p)
+					default:
+						return
+					}
+				}
+			case p, ok := <-out:
+				if !ok {
+					return
+				}
+
+				agentSvc.OnExpire(p)
+			}
+		}
+	})
 
 	strictHandler := api.NewStrictHandler(&api.StrictServer{
 		HealthSvc: healthSvc,

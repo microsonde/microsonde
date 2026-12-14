@@ -37,15 +37,10 @@ func run(ctx context.Context, logger *slog.Logger) error {
 				Usage:   "publish heartbeat",
 				Action:  heartbeat.Command(logger),
 				Flags: []cli.Flag{
-					&cli.DurationFlag{
-						Name:    heartbeat.IntervalFlag,
-						Aliases: []string{"i"},
-						Value:   15 * time.Second,
-					},
 					&cli.StringFlag{
-						Name:    heartbeat.EndpointFlag,
-						Aliases: []string{"e"},
-						Value:   "http://localhost:9119",
+						Name:     heartbeat.AgentIDFlag,
+						Aliases:  []string{"a"},
+						Required: true,
 					},
 					&cli.StringFlag{
 						Name:     heartbeat.TokenFlag,
@@ -53,9 +48,32 @@ func run(ctx context.Context, logger *slog.Logger) error {
 						Required: true,
 					},
 					&cli.DurationFlag{
+						Name:    heartbeat.IntervalFlag,
+						Aliases: []string{"i"},
+						Value:   15 * time.Second,
+					},
+					&cli.DurationFlag{
+						Name:    heartbeat.GracePeriodFlag,
+						Aliases: []string{"g"},
+						Value:   5 * time.Second,
+					},
+					&cli.StringFlag{
+						Name:    heartbeat.EndpointFlag,
+						Aliases: []string{"e"},
+						Value:   "http://localhost:9119",
+					},
+					&cli.DurationFlag{
 						Name:    heartbeat.ClientTimeoutFlag,
 						Aliases: []string{"ct"},
-						Value:   10 * time.Second,
+						Value:   5 * time.Second,
+					},
+					&cli.BoolFlag{
+						Name:  heartbeat.NoMetricsFlag,
+						Value: false,
+					},
+					&cli.BoolFlag{
+						Name:  heartbeat.AnonymousFlag,
+						Value: false,
 					},
 				},
 			},

@@ -61,6 +61,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HeartbeatResponse"
+        "400":
+          description: Invalid heartbeat request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "401":
           description: Missing or invalid agent API token
           content:
@@ -73,23 +79,90 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
-        "503":
+        "500":
           description: Server error
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+#  /v1/agent/jobs/{id}/events:
+#    post:
+#      tags:
+#        - agent
+#      summary: Record cronjob lifecycle event (start or finish)
+#      description: Reports a job execution transition to update dead-man's-switch timers
+#      security:
+#        - AgentBearerAuth: []
+#      parameters:
+#        - name: id
+#          in: path
+#          required: true
+#          schema:
+#            $ref: "#/components/schemas/UUID"
+#      requestBody:
+#        required: true
+#        content:
+#          application/json:
+#            schema:
+#              $ref: "#/components/schemas/JobEventRequest"
+#      responses:
+#        "200":
+#          description: Job event recorded
+#          content:
+#            application/json:
+#              schema:
+#                $ref: "#/components/schemas/JobEventResponse"
+#        "400":
+#          description: Invalid event payload or state transition
+#          content:
+#            application/json:
+#              schema:
+#                $ref: "#/components/schemas/ErrorResponse"
+#        "401":
+#          description: Missing or invalid agent API token
+#          content:
+#            application/json:
+#              schema:
+#                $ref: "#/components/schemas/ErrorResponse"
+#        "429":
+#          description: Rate limit exceeded
+#          content:
+#            application/json:
+#              schema:
+#                $ref: "#/components/schemas/ErrorResponse"
+#        "500":
+#          description: Server error
+#          content:
+#            application/json:
+#              schema:
+#                $ref: "#/components/schemas/ErrorResponse"
+
 components:
   schemas:
     HeartbeatRequest:
       type: object
       required:
+        - agent_id
         - agent_version
+        - interval
+        - grace_period
       properties:
+        agent_id:
+          $ref: '#/components/schemas/UUID'
         agent_version:
           type: string
           example: "0.1.0"
+        interval:
+          type: integer
+          format: int64
+          minimum: 0
+          example: 30000000000
+        grace_period:
+          type: integer
+          format: int64
+          minimum: 0
+          example: 5000000000
         hostname:
           type: string
           example: "web-prod-01"
@@ -99,16 +172,20 @@ components:
         arch:
           type: string
           example: "amd64"
-        uptime_sec:
+        uptime:
           type: integer
           format: int64
-          example: 86420
+          minimum: 0
+          example: 60000000000
         metrics:
           $ref: "#/components/schemas/SystemMetrics"
 
     SystemMetrics:
       type: object
-      description: Optional telemetry payload; omitted in the heartbeat-only MVP
+      required:
+        - cpu_percent
+        - mem_used_bytes
+        - mem_total_bytes
       properties:
         cpu_percent:
           type: number
@@ -119,27 +196,64 @@ components:
         mem_used_bytes:
           type: integer
           format: int64
+          minimum: 0
           example: 4294967296
         mem_total_bytes:
           type: integer
           format: int64
+          minimum: 0
           example: 17179869184
 
     HeartbeatResponse:
       type: object
       required:
-        - status
-        - next_interval_sec
+        - backoff
       properties:
-        status:
-          type: string
-          enum:
-            - ok
-          example: "ok"
-        next_interval_sec:
+        backoff:
           type: integer
-          description: Server-controlled interval (in seconds) until the next expected heartbeat
-          example: 30
+          format: int64
+          minimum: 0
+          example: 0
+
+#    JobEventRequest:
+#      type: object
+#      required:
+#        - agent_id
+#        - run_id
+#        - status
+#      properties:
+#        agent_id:
+#          $ref: "#/components/schemas/UUID"
+#        run_id:
+#          $ref: "#/components/schemas/UUID"
+#        status:
+#          type: string
+#          enum: [started, finished]
+#          example: "started"
+#        exit_code:
+#          type: integer
+#          format: int32
+#          description: Required when status is finished (0 = success, non-zero = failure)
+#          example: 0
+#        duration_ms:
+#          type: integer
+#          format: int64
+#          description: Execution duration in milliseconds (sent on finished)
+#          example: 1420
+#        output_tail:
+#          type: string
+#          maxLength: 4096
+#          description: Optional truncated stdout/stderr snippet (especially useful on non-zero exit)
+#
+#    JobEventResponse:
+#      type: object
+#      required:
+#        - max_runtime_sec
+#      properties:
+#        max_runtime_sec:
+#          type: integer
+#          description: Server-controlled timeout before this run is considered hung (mirrors next_interval_sec)
+#          example: 300
 
     ErrorResponse:
       type: object
@@ -148,3 +262,12 @@ components:
           type: string
       required:
         - message
+
+    UUID:
+      type: string
+      minLength: 36
+      maxLength: 36
+      example: 65e1e953-3fa9-423d-a142-eaa83c67cb15
+      x-go-type: uuid.UUID
+      x-go-type-import:
+        path: uuid

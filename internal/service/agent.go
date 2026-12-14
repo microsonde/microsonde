@@ -1,38 +1,77 @@
 package service
 
 import (
+	"fmt"
 	"sync"
 	"time"
+	"uuid"
 
 	"github.com/ekazakas/timewheel"
 )
 
-type AgentService struct {
-	engine  *timewheel.Engine[int]
-	handles map[int]int32
-	mu      sync.Mutex
-}
+type (
+	TimerPayload struct {
+		AgentID    uuid.UUID
+		Generation uint64
+	}
 
-func NewAgentService(engine *timewheel.Engine[int]) *AgentService {
+	AgentService struct {
+		engine  *timewheel.Engine[TimerPayload]
+		entries map[uuid.UUID]agentEntry
+		mu      sync.Mutex
+	}
+
+	HeartbeatInput struct {
+		AgentId     uuid.UUID
+		Timeout     time.Duration
+		GracePeriod time.Duration
+	}
+
+	agentEntry struct {
+		handle     int32
+		generation uint64
+	}
+)
+
+func NewAgentService(engine *timewheel.Engine[TimerPayload]) *AgentService {
 	return &AgentService{
 		engine:  engine,
-		handles: make(map[int]int32),
+		entries: make(map[uuid.UUID]agentEntry),
 	}
 }
 
-func (a *AgentService) Heartbeat() error {
-	agentID := 1
-	timeout := time.Second * 10
-
+func (a *AgentService) Heartbeat(input HeartbeatInput) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	handle, exists := a.handles[agentID]
+	entry, exists := a.entries[input.AgentId]
 	if !exists {
-		handle = timewheel.NullIndex
+		entry.handle = timewheel.NullIndex
 	}
 
-	a.handles[agentID] = a.engine.Reschedule(handle, timeout, agentID)
+	nextGen := entry.generation + 1
+
+	a.entries[input.AgentId] = agentEntry{
+		handle: a.engine.Reschedule(entry.handle, input.Timeout+input.GracePeriod, TimerPayload{
+			AgentID:    input.AgentId,
+			Generation: nextGen,
+		}),
+		generation: nextGen,
+	}
 
 	return nil
+}
+
+func (a *AgentService) OnExpire(payload TimerPayload) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	entry, exists := a.entries[payload.AgentID]
+	if !exists || entry.generation != payload.Generation {
+		return
+	}
+
+	delete(a.entries, payload.AgentID)
+
+	fmt.Println("ALARM!")
 }
