@@ -40,11 +40,13 @@ func run(ctx context.Context, logger *slog.Logger) error {
 					&cli.StringFlag{
 						Name:     heartbeat.AgentIDFlag,
 						Aliases:  []string{"a"},
+						Sources:  cli.EnvVars("MICROSONDE_AGENT_ID"),
 						Required: true,
 					},
 					&cli.StringFlag{
 						Name:     heartbeat.TokenFlag,
 						Aliases:  []string{"t"},
+						Sources:  cli.EnvVars("MICROSONDE_AGENT_TOKEN"),
 						Required: true,
 					},
 					&cli.DurationFlag{

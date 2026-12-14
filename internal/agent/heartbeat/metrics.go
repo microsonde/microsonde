@@ -3,7 +3,6 @@ package heartbeat
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/microsonde/microsonde/internal/api"
 	"github.com/shirou/gopsutil/v4/cpu"
@@ -14,17 +13,13 @@ type (
 	MetricsCollectorFunc func(ctx context.Context) (*api.SystemMetrics, error)
 )
 
-const (
-	cpuSampleWindow = 250 * time.Millisecond
-)
-
 func CollectGopsutilMetrics(ctx context.Context) (*api.SystemMetrics, error) {
 	vMem, err := mem.VirtualMemoryWithContext(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("virtual memory: %w", err)
 	}
 
-	percentages, err := cpu.PercentWithContext(ctx, cpuSampleWindow, false)
+	percentages, err := cpu.PercentWithContext(ctx, 0, false)
 	if err != nil {
 		return nil, fmt.Errorf("cpu percent: %w", err)
 	}

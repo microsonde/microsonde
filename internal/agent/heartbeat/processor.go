@@ -8,12 +8,12 @@ import (
 	"uuid"
 
 	"github.com/microsonde/microsonde/internal/api"
+	"github.com/microsonde/microsonde/internal/logging"
 )
 
 type (
 	Metadata struct {
 		AgentID      uuid.UUID
-		Token        string
 		AgentVersion string
 		Hostname     *string
 		Os           *string
@@ -54,7 +54,7 @@ func (p *Processor) Run(ctx context.Context, interval, gracePeriod time.Duration
 
 			resp, err := p.sendHeartbeat(ctx, interval, gracePeriod)
 			if err != nil {
-				p.logger.ErrorContext(ctx, "heartbeat failed", "err", err, "retry_in", nextDelay)
+				p.logger.ErrorContext(ctx, "heartbeat failed", logging.Error(err), "retry_in", nextDelay)
 			} else if resp.Backoff > 0 {
 				nextDelay += time.Duration(resp.Backoff)
 			}
@@ -65,9 +65,12 @@ func (p *Processor) Run(ctx context.Context, interval, gracePeriod time.Duration
 }
 
 func (p *Processor) sendHeartbeat(ctx context.Context, interval, gracePeriod time.Duration) (*api.HeartbeatResponse, error) {
-	metrics, err := p.metricsCollector(ctx)
+	mCtx, cancel := context.WithTimeout(ctx, 1*time.Second)
+	defer cancel()
+
+	metrics, err := p.metricsCollector(mCtx)
 	if err != nil {
-		p.logger.WarnContext(ctx, "failed to collect system metrics", "err", err)
+		p.logger.WarnContext(ctx, "failed to collect system metrics", logging.Error(err))
 	}
 
 	resp, err := p.client.PostV1AgentHeartbeatWithResponse(ctx, api.PostV1AgentHeartbeatJSONRequestBody{

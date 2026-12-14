@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"runtime"
 	"strings"
@@ -33,6 +34,21 @@ func Command(logger *slog.Logger) func(ctx context.Context, cmd *cli.Command) er
 			return fmt.Errorf("parse agent id: %w", err)
 		}
 
+		endpoint := strings.TrimRight(cmd.String(EndpointFlag), "/")
+		if u, err := url.Parse(endpoint); err != nil || u.Scheme == "" {
+			return fmt.Errorf("invalid endpoint URL: %q", endpoint)
+		}
+
+		interval := cmd.Duration(IntervalFlag)
+		if interval <= 0 {
+			return fmt.Errorf("interval must be positive, got %s", interval)
+		}
+
+		gracePeriod := cmd.Duration(GracePeriodFlag)
+		if gracePeriod <= 0 {
+			return fmt.Errorf("grace period must be positive, got %s", gracePeriod)
+		}
+
 		metricsCollector := heartbeat.CollectGopsutilMetrics
 		if cmd.Bool(NoMetricsFlag) {
 			metricsCollector = heartbeat.NoopMetrics
@@ -40,12 +56,11 @@ func Command(logger *slog.Logger) func(ctx context.Context, cmd *cli.Command) er
 
 		var hostname, osName, arch *string
 		if !cmd.Bool(AnonymousFlag) {
-			h, err := os.Hostname()
-			if err != nil {
-				return fmt.Errorf("get hostname: %w", err)
+			if h, err := os.Hostname(); err != nil {
+				logger.WarnContext(ctx, "failed to get hostname, proceeding without it", "err", err)
+			} else {
+				hostname = &h
 			}
-
-			hostname = &h
 			osName = new(runtime.GOOS)
 			arch = new(runtime.GOARCH)
 		}
@@ -69,22 +84,11 @@ func Command(logger *slog.Logger) func(ctx context.Context, cmd *cli.Command) er
 
 		p := heartbeat.NewProcessor(apiClient, heartbeat.Metadata{
 			AgentID:      agentID,
-			Token:        cmd.String(TokenFlag),
 			AgentVersion: cmd.Version,
 			Hostname:     hostname,
 			Os:           osName,
 			Arch:         arch,
 		}, logger, metricsCollector)
-
-		interval := cmd.Duration(IntervalFlag)
-		if interval <= 0 {
-			return fmt.Errorf("interval must be positive, got %s", interval)
-		}
-
-		gracePeriod := cmd.Duration(GracePeriodFlag)
-		if gracePeriod <= 0 {
-			return fmt.Errorf("grace period must be positive, got %s", interval)
-		}
 
 		return p.Run(ctx, interval, gracePeriod)
 	}
