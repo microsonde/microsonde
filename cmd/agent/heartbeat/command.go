@@ -13,6 +13,7 @@ import (
 
 	"github.com/microsonde/microsonde/internal/agent/heartbeat"
 	"github.com/microsonde/microsonde/internal/api"
+	"github.com/microsonde/microsonde/internal/logging"
 	"github.com/urfave/cli/v3"
 )
 
@@ -23,8 +24,8 @@ const (
 	GracePeriodFlag   = "grace-period"
 	EndpointFlag      = "endpoint"
 	ClientTimeoutFlag = "client-timeout"
-	NoMetricsFlag     = "no-metrics"
-	AnonymousFlag     = "anonymous"
+	MetricsFlag       = "metrics"
+	HostInfoFlag      = "host-info"
 )
 
 func Command(logger *slog.Logger) func(ctx context.Context, cmd *cli.Command) error {
@@ -35,7 +36,7 @@ func Command(logger *slog.Logger) func(ctx context.Context, cmd *cli.Command) er
 		}
 
 		endpoint := strings.TrimRight(cmd.String(EndpointFlag), "/")
-		if u, err := url.Parse(endpoint); err != nil || u.Scheme == "" {
+		if u, err := url.Parse(endpoint); err != nil || u.Scheme == "" || u.Host == "" {
 			return fmt.Errorf("invalid endpoint URL: %q", endpoint)
 		}
 
@@ -49,15 +50,20 @@ func Command(logger *slog.Logger) func(ctx context.Context, cmd *cli.Command) er
 			return fmt.Errorf("grace period must be positive, got %s", gracePeriod)
 		}
 
-		metricsCollector := heartbeat.CollectGopsutilMetrics
-		if cmd.Bool(NoMetricsFlag) {
-			metricsCollector = heartbeat.NoopMetrics
+		clientTimeout := cmd.Duration(ClientTimeoutFlag)
+		if clientTimeout <= 0 {
+			return fmt.Errorf("client timeout must be positive, got %s", clientTimeout)
+		}
+
+		metricsCollector := heartbeat.NoopMetrics
+		if cmd.Bool(MetricsFlag) {
+			metricsCollector = heartbeat.CollectGopsutilMetrics
 		}
 
 		var hostname, osName, arch *string
-		if !cmd.Bool(AnonymousFlag) {
+		if cmd.Bool(HostInfoFlag) {
 			if h, err := os.Hostname(); err != nil {
-				logger.WarnContext(ctx, "failed to get hostname, proceeding without it", "err", err)
+				logger.WarnContext(ctx, "failed to get hostname, proceeding without it", logging.Error(err))
 			} else {
 				hostname = &h
 			}
@@ -72,9 +78,9 @@ func Command(logger *slog.Logger) func(ctx context.Context, cmd *cli.Command) er
 		}
 
 		apiClient, err := api.NewClientWithResponses(
-			strings.TrimRight(cmd.String(EndpointFlag), "/"),
+			endpoint,
 			api.WithHTTPClient(&http.Client{
-				Timeout: cmd.Duration(ClientTimeoutFlag),
+				Timeout: clientTimeout,
 			}),
 			api.WithRequestEditorFn(authEditor),
 		)
