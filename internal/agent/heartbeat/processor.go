@@ -25,8 +25,6 @@ type (
 		metadata         Metadata
 		logger           *slog.Logger
 		metricsCollector MetricsCollectorFunc
-
-		startTime time.Time
 	}
 )
 
@@ -43,7 +41,7 @@ func (p *Processor) Run(ctx context.Context, interval, gracePeriod time.Duration
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 
-	p.startTime = time.Now()
+	startTime := time.Now()
 
 	for {
 		select {
@@ -52,7 +50,7 @@ func (p *Processor) Run(ctx context.Context, interval, gracePeriod time.Duration
 		case <-timer.C:
 			nextDelay := interval
 
-			resp, err := p.sendHeartbeat(ctx, interval, gracePeriod)
+			resp, err := p.sendHeartbeat(ctx, startTime, interval, gracePeriod)
 			if err != nil {
 				p.logger.ErrorContext(ctx, "heartbeat failed", logging.Error(err), "retry_in", nextDelay)
 			} else if resp.Backoff > 0 {
@@ -64,7 +62,7 @@ func (p *Processor) Run(ctx context.Context, interval, gracePeriod time.Duration
 	}
 }
 
-func (p *Processor) sendHeartbeat(ctx context.Context, interval, gracePeriod time.Duration) (*api.HeartbeatResponse, error) {
+func (p *Processor) sendHeartbeat(ctx context.Context, startTime time.Time, interval, gracePeriod time.Duration) (*api.HeartbeatResponse, error) {
 	mCtx, cancel := context.WithTimeout(ctx, 1*time.Second)
 	defer cancel()
 
@@ -82,7 +80,7 @@ func (p *Processor) sendHeartbeat(ctx context.Context, interval, gracePeriod tim
 		Interval:     interval.Nanoseconds(),
 		Metrics:      metrics,
 		Os:           p.metadata.Os,
-		Uptime:       new(time.Since(p.startTime).Nanoseconds()),
+		Uptime:       new(time.Since(startTime).Nanoseconds()),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("execute request: %w", err)
