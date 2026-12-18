@@ -36,7 +36,7 @@ func Command(logger *slog.Logger) func(ctx context.Context, cmd *cli.Command) er
 		}
 
 		endpoint := strings.TrimRight(cmd.String(EndpointFlag), "/")
-		if u, err := url.Parse(endpoint); err != nil || u.Scheme == "" || u.Host == "" {
+		if u, err := url.Parse(endpoint); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return fmt.Errorf("invalid endpoint URL: %q", endpoint)
 		}
 
