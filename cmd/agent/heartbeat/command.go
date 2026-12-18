@@ -90,7 +90,7 @@ func Command(logger *slog.Logger) func(ctx context.Context, cmd *cli.Command) er
 
 		p := heartbeat.NewProcessor(apiClient, heartbeat.Metadata{
 			AgentID:      agentID,
-			AgentVersion: cmd.Version,
+			AgentVersion: cmd.Root().Version,
 			Hostname:     hostname,
 			Os:           osName,
 			Arch:         arch,
