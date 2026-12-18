@@ -2,6 +2,7 @@ package heartbeat
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -38,6 +39,10 @@ func NewProcessor(client api.ClientWithResponsesInterface, metadata Metadata, lo
 }
 
 func (p *Processor) Run(ctx context.Context, interval, gracePeriod time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 
@@ -52,6 +57,10 @@ func (p *Processor) Run(ctx context.Context, interval, gracePeriod time.Duration
 
 			resp, err := p.sendHeartbeat(ctx, startTime, interval, gracePeriod)
 			if err != nil {
+				if errors.Is(err, context.Canceled) {
+					return err
+				}
+
 				p.logger.ErrorContext(ctx, "heartbeat failed", logging.Error(err), "retry_in", nextDelay)
 			} else if resp.Backoff > 0 {
 				nextDelay += time.Duration(resp.Backoff)
@@ -68,6 +77,10 @@ func (p *Processor) sendHeartbeat(ctx context.Context, startTime time.Time, inte
 
 	metrics, err := p.metricsCollector(mCtx)
 	if err != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
 		p.logger.WarnContext(ctx, "failed to collect system metrics", logging.Error(err))
 	}
 
