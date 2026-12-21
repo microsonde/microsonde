@@ -99,7 +99,7 @@ func TestCommand(t *testing.T) {
 				}
 
 				baseArgs := []string{
-					"microsonde", "heartbeat",
+					"heartbeat",
 					"--agent-id", agentID.String(),
 					"--token", "test-token",
 					"--endpoint", "http://example.com",
@@ -141,7 +141,7 @@ func TestCommand(t *testing.T) {
 			t,
 			heartbeat.Command(builder).
 				Run(ctx, []string{
-					"microsonde", "heartbeat",
+					"heartbeat",
 					"--agent-id", agentID.String(),
 					"--token", "test-token",
 					"--endpoint", "http://example.com///",
@@ -206,7 +206,7 @@ func TestCommand(t *testing.T) {
 			t,
 			heartbeat.Command(builder).
 				Run(ctx, []string{
-					"microsonde", "heartbeat",
+					"heartbeat",
 					"--agent-id", agentID.String(),
 					"--token", "test-token",
 					"--endpoint", "https://example.com",
@@ -247,7 +247,7 @@ func TestCommand(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
 			if _, err := w.Write([]byte(`{"backoff":0}`)); err != nil {
-				t.Fatalf("failed to send response: %v", err)
+				t.Errorf("failed to send response: %v", err)
 			}
 		}))
 		defer srv.Close()
@@ -256,7 +256,7 @@ func TestCommand(t *testing.T) {
 			t,
 			heartbeat.Command(heartbeat.NewProcessor).
 				Run(ctx, []string{
-					"microsonde", "heartbeat",
+					"heartbeat",
 					"--agent-id", agentID.String(),
 					"--token", "secret-token",
 					"--endpoint", srv.URL + "///",
