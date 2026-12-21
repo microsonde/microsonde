@@ -1,0 +1,9 @@
+dir: "{{.InterfaceDir}}test"
+filename: "mock_{{.InterfaceName | snakecase}}.go"
+packages:
+  github.com/microsonde/microsonde/internal/api:
+    config:
+      include-auto-generated: true
+      pkgname: apitest
+    interfaces:
+      ClientWithResponsesInterface:

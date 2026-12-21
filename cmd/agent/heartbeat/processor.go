@@ -28,6 +28,15 @@ type (
 	}
 )
 
+func NewProcessor(client api.ClientWithResponsesInterface, config Config, logger *slog.Logger, metricsCollector MetricsCollectorFunc) *Processor {
+	return &Processor{
+		client:           client,
+		config:           config,
+		logger:           logger,
+		metricsCollector: metricsCollector,
+	}
+}
+
 func (p *Processor) Run(ctx context.Context, interval, gracePeriod time.Duration) error {
 	timer := time.NewTimer(0)
 	defer timer.Stop()

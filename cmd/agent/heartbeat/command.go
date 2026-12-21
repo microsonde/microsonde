@@ -87,18 +87,18 @@ func Command(logger *slog.Logger) func(ctx context.Context, cmd *cli.Command) er
 			return fmt.Errorf("create api client: %w", err)
 		}
 
-		p := Processor{
-			client: apiClient,
-			Config: Config{
+		p := NewProcessor(
+			apiClient,
+			Config{
 				AgentID:      agentID,
 				AgentVersion: cmd.Root().Version,
 				Hostname:     hostname,
 				Os:           osName,
 				Arch:         arch,
 			},
-			logger:           logger,
-			metricsCollector: metricsCollector,
-		}
+			logger,
+			metricsCollector,
+		)
 
 		return p.Run(ctx, interval, gracePeriod)
 	}
