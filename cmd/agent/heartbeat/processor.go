@@ -26,6 +26,8 @@ type (
 		logger           *slog.Logger
 		metricsCollector MetricsCollectorFunc
 	}
+
+	ProcessorBuilder func(api.ClientWithResponsesInterface, Config, *slog.Logger, MetricsCollectorFunc) *Processor
 )
 
 func NewProcessor(client api.ClientWithResponsesInterface, config Config, logger *slog.Logger, metricsCollector MetricsCollectorFunc) *Processor {
@@ -43,9 +45,11 @@ func (p *Processor) Run(ctx context.Context, interval, gracePeriod time.Duration
 
 	startTime := time.Now()
 
-	for {
+	for ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
+			p.logger.DebugContext(ctx, "Processor loop exited")
+
 			return ctx.Err()
 		case <-timer.C:
 			nextDelay := interval
@@ -57,9 +61,13 @@ func (p *Processor) Run(ctx context.Context, interval, gracePeriod time.Duration
 				nextDelay += time.Duration(resp.Backoff)
 			}
 
+			p.logger.DebugContext(ctx, "Scheduling next heartbeat", slog.Duration("next_delay", nextDelay))
+
 			timer.Reset(nextDelay)
 		}
 	}
+
+	return ctx.Err()
 }
 
 func (p *Processor) sendHeartbeat(ctx context.Context, startTime time.Time, interval, gracePeriod time.Duration) (*api.HeartbeatResponse, error) {

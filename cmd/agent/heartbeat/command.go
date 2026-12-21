@@ -12,7 +12,6 @@ import (
 	"uuid"
 
 	"github.com/microsonde/microsonde/internal/api"
-	"github.com/microsonde/microsonde/internal/logging"
 	"github.com/urfave/cli/v3"
 )
 
@@ -25,15 +24,11 @@ const (
 	ClientTimeoutFlag = "client-timeout"
 	MetricsFlag       = "metrics"
 	HostInfoFlag      = "host-info"
+	DebugFlag         = "debug"
 )
 
-func Command(logger *slog.Logger) func(ctx context.Context, cmd *cli.Command) error {
+func Command(builder ProcessorBuilder) func(ctx context.Context, cmd *cli.Command) error {
 	return func(ctx context.Context, cmd *cli.Command) error {
-		agentID, err := uuid.Parse(cmd.String(AgentIDFlag))
-		if err != nil {
-			return fmt.Errorf("parse agent id: %w", err)
-		}
-
 		endpoint := strings.TrimRight(cmd.String(EndpointFlag), "/")
 		if u, err := url.Parse(endpoint); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return fmt.Errorf("invalid endpoint URL: %q", endpoint)
@@ -59,24 +54,13 @@ func Command(logger *slog.Logger) func(ctx context.Context, cmd *cli.Command) er
 			metricsCollector = CollectGopsutilMetrics
 		}
 
-		var hostname, osName, arch *string
-		if cmd.Bool(HostInfoFlag) {
-			if h, err := os.Hostname(); err != nil {
-				logger.WarnContext(ctx, "failed to get hostname, proceeding without it", logging.Error(err))
-			} else {
-				hostname = &h
-			}
-			osName = new(runtime.GOOS)
-			arch = new(runtime.GOARCH)
-		}
-
 		authEditor := func(_ context.Context, req *http.Request) error {
 			req.Header.Set("Authorization", "Bearer "+cmd.String(TokenFlag))
 
 			return nil
 		}
 
-		apiClient, err := api.NewClientWithResponses(
+		client, err := api.NewClientWithResponses(
 			endpoint,
 			api.WithHTTPClient(&http.Client{
 				Timeout: clientTimeout,
@@ -87,19 +71,48 @@ func Command(logger *slog.Logger) func(ctx context.Context, cmd *cli.Command) er
 			return fmt.Errorf("create api client: %w", err)
 		}
 
-		p := NewProcessor(
-			apiClient,
-			Config{
-				AgentID:      agentID,
-				AgentVersion: cmd.Root().Version,
-				Hostname:     hostname,
-				Os:           osName,
-				Arch:         arch,
-			},
-			logger,
-			metricsCollector,
-		)
+		cfg, err := buildConfig(cmd)
+		if err != nil {
+			return fmt.Errorf("build config: %w", err)
+		}
 
-		return p.Run(ctx, interval, gracePeriod)
+		logLevel := slog.LevelInfo
+		if cmd.Bool(DebugFlag) {
+			logLevel = slog.LevelDebug
+		}
+
+		logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
+			Level: logLevel,
+		}))
+
+		return builder(client, *cfg, logger, metricsCollector).
+			Run(ctx, interval, gracePeriod)
 	}
+}
+
+func buildConfig(cmd *cli.Command) (*Config, error) {
+	agentID, err := uuid.Parse(cmd.String(AgentIDFlag))
+	if err != nil {
+		return nil, fmt.Errorf("parse agent id: %w", err)
+	}
+
+	var hostname, osn, arch *string
+	if cmd.Bool(HostInfoFlag) {
+		if h, err := os.Hostname(); err != nil {
+			return nil, fmt.Errorf("get hostname: %w", err)
+		} else {
+			hostname = &h
+		}
+
+		osn = new(runtime.GOOS)
+		arch = new(runtime.GOARCH)
+	}
+
+	return &Config{
+		AgentID:      agentID,
+		AgentVersion: cmd.Root().Version,
+		Hostname:     hostname,
+		Os:           osn,
+		Arch:         arch,
+	}, nil
 }

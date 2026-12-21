@@ -3,14 +3,12 @@ package main
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
 	"github.com/microsonde/microsonde/cmd/agent/heartbeat"
-	"github.com/microsonde/microsonde/internal/logging"
 	"github.com/urfave/cli/v3"
 )
 
@@ -18,16 +16,12 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
 
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
-
-	if err := run(ctx, logger); err != nil && !errors.Is(err, context.Canceled) {
-		logger.ErrorContext(ctx, "agent exited with error", logging.Error(err))
-
-		os.Exit(1)
+	if err := run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		panic(err)
 	}
 }
 
-func run(ctx context.Context, logger *slog.Logger) error {
+func run(ctx context.Context) error {
 	cmd := cli.Command{
 		Name:    "microsonde",
 		Version: "0.0.1",
@@ -36,7 +30,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 				Name:    "heartbeat",
 				Aliases: []string{"hb"},
 				Usage:   "Publish heartbeat to Microsonde API",
-				Action:  heartbeat.Command(logger),
+				Action:  heartbeat.Command(heartbeat.NewProcessor),
 				Flags: []cli.Flag{
 					&cli.StringFlag{
 						Name:     heartbeat.AgentIDFlag,
@@ -91,6 +85,12 @@ func run(ctx context.Context, logger *slog.Logger) error {
 						Usage:   "Include host information with each heartbeat",
 						Sources: cli.EnvVars("MICROSONDE_HOST_INFO"),
 						Value:   true,
+					},
+					&cli.BoolFlag{
+						Name:    heartbeat.DebugFlag,
+						Usage:   "Debug log level",
+						Sources: cli.EnvVars("MICROSONDE_DEBUG"),
+						Value:   false,
 					},
 				},
 			},
