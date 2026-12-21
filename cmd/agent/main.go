@@ -21,7 +21,7 @@ func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 
 	if err := run(ctx, logger); err != nil && !errors.Is(err, context.Canceled) {
-		logger.Error("agent exited with error", logging.Error(err))
+		logger.ErrorContext(ctx, "agent exited with error", logging.Error(err))
 
 		os.Exit(1)
 	}

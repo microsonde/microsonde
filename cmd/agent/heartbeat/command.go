@@ -11,7 +11,6 @@ import (
 	"strings"
 	"uuid"
 
-	"github.com/microsonde/microsonde/internal/agent/heartbeat"
 	"github.com/microsonde/microsonde/internal/api"
 	"github.com/microsonde/microsonde/internal/logging"
 	"github.com/urfave/cli/v3"
@@ -55,9 +54,9 @@ func Command(logger *slog.Logger) func(ctx context.Context, cmd *cli.Command) er
 			return fmt.Errorf("client timeout must be positive, got %s", clientTimeout)
 		}
 
-		metricsCollector := heartbeat.NoopMetrics
+		metricsCollector := NoopMetrics
 		if cmd.Bool(MetricsFlag) {
-			metricsCollector = heartbeat.CollectGopsutilMetrics
+			metricsCollector = CollectGopsutilMetrics
 		}
 
 		var hostname, osName, arch *string
@@ -88,13 +87,18 @@ func Command(logger *slog.Logger) func(ctx context.Context, cmd *cli.Command) er
 			return fmt.Errorf("create api client: %w", err)
 		}
 
-		p := heartbeat.NewProcessor(apiClient, heartbeat.Metadata{
-			AgentID:      agentID,
-			AgentVersion: cmd.Root().Version,
-			Hostname:     hostname,
-			Os:           osName,
-			Arch:         arch,
-		}, logger, metricsCollector)
+		p := Processor{
+			client: apiClient,
+			Config: Config{
+				AgentID:      agentID,
+				AgentVersion: cmd.Root().Version,
+				Hostname:     hostname,
+				Os:           osName,
+				Arch:         arch,
+			},
+			logger:           logger,
+			metricsCollector: metricsCollector,
+		}
 
 		return p.Run(ctx, interval, gracePeriod)
 	}

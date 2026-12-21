@@ -2,7 +2,6 @@ package heartbeat
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -13,7 +12,7 @@ import (
 )
 
 type (
-	Metadata struct {
+	Config struct {
 		AgentID      uuid.UUID
 		AgentVersion string
 		Hostname     *string
@@ -23,26 +22,13 @@ type (
 
 	Processor struct {
 		client           api.ClientWithResponsesInterface
-		metadata         Metadata
+		config           Config
 		logger           *slog.Logger
 		metricsCollector MetricsCollectorFunc
 	}
 )
 
-func NewProcessor(client api.ClientWithResponsesInterface, metadata Metadata, logger *slog.Logger, metricsCollector MetricsCollectorFunc) *Processor {
-	return &Processor{
-		client:           client,
-		metadata:         metadata,
-		logger:           logger,
-		metricsCollector: metricsCollector,
-	}
-}
-
 func (p *Processor) Run(ctx context.Context, interval, gracePeriod time.Duration) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 
@@ -55,12 +41,8 @@ func (p *Processor) Run(ctx context.Context, interval, gracePeriod time.Duration
 		case <-timer.C:
 			nextDelay := interval
 
-			resp, err := p.sendHeartbeat(ctx, startTime, interval, gracePeriod)
+			resp, err := p.sendHeartbeat(context.WithoutCancel(ctx), startTime, interval, gracePeriod)
 			if err != nil {
-				if errors.Is(err, context.Canceled) {
-					return err
-				}
-
 				p.logger.ErrorContext(ctx, "heartbeat failed", logging.Error(err), "retry_in", nextDelay)
 			} else if resp.Backoff > 0 {
 				nextDelay += time.Duration(resp.Backoff)
@@ -77,22 +59,18 @@ func (p *Processor) sendHeartbeat(ctx context.Context, startTime time.Time, inte
 
 	metrics, err := p.metricsCollector(mCtx)
 	if err != nil {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-
 		p.logger.WarnContext(ctx, "failed to collect system metrics", logging.Error(err))
 	}
 
 	resp, err := p.client.PostV1AgentHeartbeatWithResponse(ctx, api.PostV1AgentHeartbeatJSONRequestBody{
-		AgentId:      p.metadata.AgentID,
-		AgentVersion: p.metadata.AgentVersion,
-		Arch:         p.metadata.Arch,
+		AgentId:      p.config.AgentID,
+		AgentVersion: p.config.AgentVersion,
+		Arch:         p.config.Arch,
 		GracePeriod:  gracePeriod.Nanoseconds(),
-		Hostname:     p.metadata.Hostname,
+		Hostname:     p.config.Hostname,
 		Interval:     interval.Nanoseconds(),
 		Metrics:      metrics,
-		Os:           p.metadata.Os,
+		Os:           p.config.Os,
 		Uptime:       new(time.Since(startTime).Nanoseconds()),
 	})
 	if err != nil {
