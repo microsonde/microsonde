@@ -10,6 +10,7 @@ import (
 	"uuid"
 
 	"github.com/microsonde/microsonde/cmd/agent/heartbeat"
+	"github.com/microsonde/microsonde/cmd/agent/sysinfo"
 	"github.com/microsonde/microsonde/internal/api"
 	"github.com/microsonde/microsonde/internal/apitest"
 	"github.com/stretchr/testify/assert"
@@ -25,14 +26,17 @@ func TestProcessor_Run(t *testing.T) {
 		backoff     = 80 * time.Millisecond
 	)
 
-	cfg := heartbeat.Config{
+	cfg := heartbeat.Settings{
 		AgentID:      uuid.New(),
 		AgentVersion: "1.2.3",
-		Hostname:     new("node-1"),
-		Os:           new("linux"),
-		Arch:         new("amd64"),
+		DeviceMetadata: &sysinfo.HostInfo{
+			Hostname: "node-1",
+			OS:       "linux",
+			Arch:     "amd64",
+		},
 	}
-	metrics := api.SystemMetrics{CpuPercent: 10, MemTotalBytes: 100, MemUsedBytes: 50}
+	metrics := sysinfo.Metrics{CPUPercent: 10, MemTotalBytes: 100, MemUsedBytes: 50}
+	wantMetrics := &api.SystemMetrics{CpuPercent: 10, MemTotalBytes: 100, MemUsedBytes: 50}
 	logger := slog.New(slog.DiscardHandler)
 	okResp := func(backoff int64) *api.PostV1AgentHeartbeatResponse {
 		return &api.PostV1AgentHeartbeatResponse{
@@ -60,7 +64,7 @@ func TestProcessor_Run(t *testing.T) {
 			}).
 			Once()
 
-		p := heartbeat.NewProcessor(mockClient, cfg, logger, func(context.Context) (*api.SystemMetrics, error) {
+		p := heartbeat.NewProcessor(mockClient, cfg, logger, func(context.Context) (*sysinfo.Metrics, error) {
 			return &metrics, nil
 		})
 
@@ -68,12 +72,12 @@ func TestProcessor_Run(t *testing.T) {
 
 		assert.Equal(t, cfg.AgentID, got.AgentId)
 		assert.Equal(t, cfg.AgentVersion, got.AgentVersion)
-		assert.Equal(t, cfg.Hostname, got.Hostname)
-		assert.Equal(t, cfg.Os, got.Os)
-		assert.Equal(t, cfg.Arch, got.Arch)
+		assert.Equal(t, cfg.DeviceMetadata.Hostname, got.Hostname)
+		assert.Equal(t, &cfg.DeviceMetadata.OS, got.Os)
+		assert.Equal(t, &cfg.DeviceMetadata.Arch, got.Arch)
 		assert.Equal(t, interval.Nanoseconds(), got.Interval)
 		assert.Equal(t, gracePeriod.Nanoseconds(), got.GracePeriod)
-		assert.Equal(t, &metrics, got.Metrics)
+		assert.Equal(t, wantMetrics, got.Metrics)
 		assert.NotNil(t, got.Uptime)
 		assert.Positive(t, *got.Uptime)
 	})
@@ -97,7 +101,7 @@ func TestProcessor_Run(t *testing.T) {
 			}).
 			Once()
 
-		p := heartbeat.NewProcessor(mockClient, cfg, logger, func(context.Context) (*api.SystemMetrics, error) {
+		p := heartbeat.NewProcessor(mockClient, cfg, logger, func(context.Context) (*sysinfo.Metrics, error) {
 			return nil, errors.New("metrics unavailable")
 		})
 
@@ -166,7 +170,7 @@ func TestProcessor_Run(t *testing.T) {
 					Return(okResp(0), nil).
 					Once()
 
-				p := heartbeat.NewProcessor(mockClient, cfg, logger, heartbeat.NoopMetrics)
+				p := heartbeat.NewProcessor(mockClient, cfg, logger, sysinfo.NoopMetrics)
 				assert.ErrorIs(t, p.Run(ctx, interval, gracePeriod), context.Canceled)
 			})
 		}
@@ -199,7 +203,7 @@ func TestProcessor_Run(t *testing.T) {
 			}).
 			Once()
 
-		p := heartbeat.NewProcessor(mockClient, cfg, logger, heartbeat.NoopMetrics)
+		p := heartbeat.NewProcessor(mockClient, cfg, logger, sysinfo.NoopMetrics)
 
 		assert.ErrorIs(t, p.Run(ctx, interval, gracePeriod), context.Canceled)
 		assert.GreaterOrEqual(t, secondCall.Sub(firstCall), interval+backoff-10*time.Millisecond)

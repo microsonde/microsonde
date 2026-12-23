@@ -13,6 +13,7 @@ import (
 	"uuid"
 
 	"github.com/microsonde/microsonde/cmd/agent/heartbeat"
+	"github.com/microsonde/microsonde/cmd/agent/sysinfo"
 	"github.com/microsonde/microsonde/internal/api"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -93,7 +94,7 @@ func TestCommand(t *testing.T) {
 				t.Parallel()
 
 				called := false
-				builder := func(c api.ClientWithResponsesInterface, cfg heartbeat.Config, l *slog.Logger, m heartbeat.MetricsCollectorFunc) *heartbeat.Processor {
+				builder := func(c api.ClientWithResponsesInterface, cfg heartbeat.Settings, l *slog.Logger, m sysinfo.MetricsCollector) *heartbeat.Processor {
 					called = true
 					return nil
 				}
@@ -123,12 +124,12 @@ func TestCommand(t *testing.T) {
 
 		var (
 			gotClient    api.ClientWithResponsesInterface
-			gotCfg       heartbeat.Config
+			gotCfg       heartbeat.Settings
 			gotLogger    *slog.Logger
-			gotCollector heartbeat.MetricsCollectorFunc
+			gotCollector sysinfo.MetricsCollector
 		)
 
-		builder := func(c api.ClientWithResponsesInterface, cfg heartbeat.Config, l *slog.Logger, m heartbeat.MetricsCollectorFunc) *heartbeat.Processor {
+		builder := func(c api.ClientWithResponsesInterface, cfg heartbeat.Settings, l *slog.Logger, m sysinfo.MetricsCollector) *heartbeat.Processor {
 			gotClient = c
 			gotCfg = cfg
 			gotLogger = l
@@ -189,12 +190,12 @@ func TestCommand(t *testing.T) {
 		cancel()
 
 		var (
-			gotCfg       heartbeat.Config
+			gotCfg       heartbeat.Settings
 			gotLogger    *slog.Logger
-			gotCollector heartbeat.MetricsCollectorFunc
+			gotCollector sysinfo.MetricsCollector
 		)
 
-		builder := func(c api.ClientWithResponsesInterface, cfg heartbeat.Config, l *slog.Logger, m heartbeat.MetricsCollectorFunc) *heartbeat.Processor {
+		builder := func(c api.ClientWithResponsesInterface, cfg heartbeat.Settings, l *slog.Logger, m sysinfo.MetricsCollector) *heartbeat.Processor {
 			gotCfg = cfg
 			gotLogger = l
 			gotCollector = m

@@ -12,6 +12,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/microsonde/microsonde/cmd/agent/sysinfo"
 	"github.com/microsonde/microsonde/internal/api"
 	"github.com/urfave/cli/v3"
 )
@@ -122,9 +123,9 @@ func exec(builder ProcessorBuilder) func(ctx context.Context, cmd *cli.Command) 
 			return fmt.Errorf("client timeout must be positive, got %s", clientTimeout)
 		}
 
-		metricsCollector := NoopMetrics
+		metricsCollector := sysinfo.NoopMetrics
 		if cmd.Bool(MetricsFlag) {
-			metricsCollector = CollectGopsutilMetrics
+			metricsCollector = sysinfo.GopsutilMetrics
 		}
 
 		authEditor := func(_ context.Context, req *http.Request) error {
@@ -163,29 +164,29 @@ func exec(builder ProcessorBuilder) func(ctx context.Context, cmd *cli.Command) 
 	}
 }
 
-func buildConfig(cmd *cli.Command) (*Config, error) {
+func buildConfig(cmd *cli.Command) (*Settings, error) {
 	agentID, err := uuid.Parse(cmd.String(AgentIDFlag))
 	if err != nil {
 		return nil, fmt.Errorf("parse agent id: %w", err)
 	}
 
-	var hostname, osn, arch *string
+	var d *sysinfo.HostInfo
 	if cmd.Bool(HostInfoFlag) {
-		if h, err := os.Hostname(); err != nil {
+		h, err := os.Hostname()
+		if err != nil {
 			return nil, fmt.Errorf("get hostname: %w", err)
-		} else {
-			hostname = &h
 		}
 
-		osn = new(runtime.GOOS)
-		arch = new(runtime.GOARCH)
+		d = &sysinfo.HostInfo{
+			Hostname: h,
+			OS:       runtime.GOOS,
+			Arch:     runtime.GOARCH,
+		}
 	}
 
-	return &Config{
-		AgentID:      agentID,
-		AgentVersion: cmd.Version,
-		Hostname:     hostname,
-		Os:           osn,
-		Arch:         arch,
+	return &Settings{
+		AgentID:        agentID,
+		AgentVersion:   cmd.Version,
+		DeviceMetadata: d,
 	}, nil
 }

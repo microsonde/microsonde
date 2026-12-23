@@ -7,35 +7,34 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/microsonde/microsonde/cmd/agent/sysinfo"
 	"github.com/microsonde/microsonde/internal/api"
 	"github.com/microsonde/microsonde/internal/logging"
 )
 
 type (
-	Config struct {
-		AgentID      uuid.UUID
-		AgentVersion string
-		Hostname     *string
-		Os           *string
-		Arch         *string
+	Settings struct {
+		AgentID        uuid.UUID
+		AgentVersion   string
+		DeviceMetadata *sysinfo.HostInfo
 	}
 
 	Processor struct {
-		client           api.ClientWithResponsesInterface
-		config           Config
-		logger           *slog.Logger
-		metricsCollector MetricsCollectorFunc
+		client    api.ClientWithResponsesInterface
+		settings  Settings
+		logger    *slog.Logger
+		collector sysinfo.MetricsCollector
 	}
 
-	ProcessorBuilder func(api.ClientWithResponsesInterface, Config, *slog.Logger, MetricsCollectorFunc) *Processor
+	ProcessorBuilder func(api.ClientWithResponsesInterface, Settings, *slog.Logger, sysinfo.MetricsCollector) *Processor
 )
 
-func NewProcessor(client api.ClientWithResponsesInterface, config Config, logger *slog.Logger, metricsCollector MetricsCollectorFunc) *Processor {
+func NewProcessor(client api.ClientWithResponsesInterface, settings Settings, logger *slog.Logger, collector sysinfo.MetricsCollector) *Processor {
 	return &Processor{
-		client:           client,
-		config:           config,
-		logger:           logger,
-		metricsCollector: metricsCollector,
+		client:    client,
+		settings:  settings,
+		logger:    logger,
+		collector: collector,
 	}
 }
 
@@ -74,22 +73,34 @@ func (p *Processor) sendHeartbeat(ctx context.Context, startTime time.Time, inte
 	mCtx, cancel := context.WithTimeout(ctx, 1*time.Second)
 	defer cancel()
 
-	metrics, err := p.metricsCollector(mCtx)
+	metrics, err := sysinfo.Collect(mCtx, sysinfo.WithCollector(p.collector))
 	if err != nil {
 		p.logger.WarnContext(ctx, "failed to collect system metrics", logging.Error(err))
 	}
 
-	resp, err := p.client.PostV1AgentHeartbeatWithResponse(ctx, api.PostV1AgentHeartbeatJSONRequestBody{
-		AgentId:      p.config.AgentID,
-		AgentVersion: p.config.AgentVersion,
-		Arch:         p.config.Arch,
+	req := api.PostV1AgentHeartbeatJSONRequestBody{
+		AgentId:      p.settings.AgentID,
+		AgentVersion: p.settings.AgentVersion,
 		GracePeriod:  gracePeriod.Nanoseconds(),
-		Hostname:     p.config.Hostname,
 		Interval:     interval.Nanoseconds(),
-		Metrics:      metrics,
-		Os:           p.config.Os,
 		Uptime:       new(time.Since(startTime).Nanoseconds()),
-	})
+	}
+
+	if metrics != nil {
+		req.Metrics = &api.SystemMetrics{
+			CpuPercent:    metrics.CPUPercent,
+			MemTotalBytes: metrics.MemTotalBytes,
+			MemUsedBytes:  metrics.MemUsedBytes,
+		}
+	}
+
+	if p.settings.DeviceMetadata != nil {
+		req.Arch = &p.settings.DeviceMetadata.Arch
+		req.Os = &p.settings.DeviceMetadata.OS
+		req.Hostname = &p.settings.DeviceMetadata.Hostname
+	}
+
+	resp, err := p.client.PostV1AgentHeartbeatWithResponse(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("execute request: %w", err)
 	}

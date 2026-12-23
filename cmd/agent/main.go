@@ -8,6 +8,7 @@ import (
 	"syscall"
 
 	"github.com/microsonde/microsonde/cmd/agent/heartbeat"
+	"github.com/microsonde/microsonde/cmd/agent/sysinfo"
 	"github.com/urfave/cli/v3"
 )
 
@@ -26,6 +27,7 @@ func run(ctx context.Context) error {
 		Version: "0.0.1",
 		Commands: []*cli.Command{
 			heartbeat.Command(heartbeat.NewProcessor),
+			sysinfo.Command(),
 		},
 	}
 
