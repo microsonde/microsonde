@@ -70,7 +70,9 @@ func (a *AgentService) Heartbeat(input HeartbeatInput) error {
 }
 
 func (a *AgentService) OnExpire(ctx context.Context, payload TimerPayload) error {
-	a.removeEntry(payload)
+	if !a.removeEntry(payload) {
+		return nil
+	}
 
 	if err := a.sendAlert(ctx, payload); err != nil {
 		return err
@@ -79,16 +81,18 @@ func (a *AgentService) OnExpire(ctx context.Context, payload TimerPayload) error
 	return nil
 }
 
-func (a *AgentService) removeEntry(payload TimerPayload) {
+func (a *AgentService) removeEntry(payload TimerPayload) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
 	entry, exists := a.entries[payload.AgentID]
 	if !exists || entry.generation != payload.Generation {
-		return
+		return false
 	}
 
 	delete(a.entries, payload.AgentID)
+
+	return true
 }
 
 func (a *AgentService) sendAlert(ctx context.Context, payload TimerPayload) error {

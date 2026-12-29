@@ -1,0 +1,29 @@
+services:
+  nats:
+    image: nats:2.15.0-alpine3.22
+    command:
+      - --name=nats
+      - --js
+      - --sd=/data
+      - --http_port=8222
+    ports:
+      - "4222:4222"
+      - "8222:8222"
+    volumes:
+      - nats-data:/data
+    networks:
+      - microsonde
+    restart: on-failure
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://nats:8222/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+      start_period: 5s
+
+volumes:
+  nats-data: {}
+
+networks:
+  microsonde:
+    driver: bridge

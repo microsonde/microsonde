@@ -5,16 +5,15 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
-	"sync"
 	"syscall"
 	"time"
 
 	"github.com/ekazakas/timewheel"
+	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/microsonde/microsonde/internal/api"
 	"github.com/microsonde/microsonde/internal/api/middleware"
 	"github.com/microsonde/microsonde/internal/config"
@@ -23,8 +22,6 @@ import (
 	"github.com/microsonde/microsonde/web"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
-
-	_ "github.com/jackc/pgx/v5/stdlib"
 	_ "modernc.org/sqlite"
 )
 
@@ -60,15 +57,20 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 		return fmt.Errorf("init DB: %w", err)
 	}
 	defer func() {
+		logger.DebugContext(ctx, "Closing DB connection")
+
 		if cErr := dbConn.Close(); cErr != nil {
 			err = errors.Join(err, fmt.Errorf("close DB: %w", cErr))
 		}
+
+		logger.DebugContext(ctx, "Closed DB connection")
 	}()
 
 	nc, err := nats.Connect(nats.DefaultURL)
 	if err != nil {
 		return fmt.Errorf("connect NATS: %w", err)
 	}
+	defer nc.Close()
 
 	js, err := jetstream.New(nc, jetstream.WithPublishAsyncErrHandler(
 		func(_ jetstream.JetStream, msg *nats.Msg, err error) {
@@ -78,6 +80,19 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 	if err != nil {
 		return fmt.Errorf("connect JetStream: %w", err)
 	}
+	defer func() {
+		logger.DebugContext(ctx, "Flushing JetStream messages")
+
+		sCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.Nats.ShutdownTimeout)
+		defer cancel()
+
+		select {
+		case <-js.PublishAsyncComplete():
+			logger.DebugContext(ctx, "Flushed JetStream messages")
+		case <-sCtx.Done():
+			err = errors.Join(err, fmt.Errorf("shutdown NATS: %w", ctx.Err()))
+		}
+	}()
 
 	wheel := timewheel.NewTimingWheel[service.TimerPayload](time.Second, 60, time.Now())
 	clock := timewheel.NewTickerClock(500 * time.Millisecond)
@@ -90,47 +105,6 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 	agentSvc := service.NewAgentService(engine, js, cfg.Alerts.Subject)
 
 	errCh := make(chan error, 2)
-
-	workerCtx, cancelWorkers := context.WithCancel(context.Background())
-	defer cancelWorkers()
-
-	var workerWg sync.WaitGroup
-
-	workerWg.Go(func() {
-		if err := engine.Run(workerCtx); err != nil && !errors.Is(err, context.Canceled) {
-			errCh <- fmt.Errorf("timewheel engine: %w", err)
-		}
-	})
-
-	workerWg.Go(func() {
-		for {
-			select {
-			case <-workerCtx.Done():
-				for {
-					select {
-					case p, ok := <-out:
-						if !ok {
-							return
-						}
-
-						if err := agentSvc.OnExpire(workerCtx, p); err != nil {
-							logger.ErrorContext(workerCtx, "service failed", logging.Error(err))
-						}
-					default:
-						return
-					}
-				}
-			case p, ok := <-out:
-				if !ok {
-					return
-				}
-
-				if err := agentSvc.OnExpire(workerCtx, p); err != nil {
-					logger.ErrorContext(workerCtx, "service failed", logging.Error(err))
-				}
-			}
-		}
-	})
 
 	strictHandler := api.NewStrictHandler(&api.StrictServer{
 		HealthSvc: healthSvc,
@@ -153,18 +127,41 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 		IdleTimeout:  cfg.Http.IdleTimeout,
 	}
 	defer func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.Http.ShutdownTimeout)
-		defer cancel()
+		logger.DebugContext(ctx, "Stopping Microsonde server")
 
-		logger.InfoContext(ctx, "Stopping Microsonde server")
+		sCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.Http.ShutdownTimeout)
+		defer cancel()
 
 		healthSvc.Toggle(false)
 
-		if sErr := server.Shutdown(ctx); sErr != nil {
+		if sErr := server.Shutdown(sCtx); sErr != nil {
 			err = errors.Join(err, fmt.Errorf("server shutdown: %w", sErr))
 		}
 
 		logger.InfoContext(ctx, "Stopped Microsonde server")
+	}()
+
+	wCtx, wCancel := context.WithCancel(context.Background())
+	defer wCancel()
+
+	go func() {
+		defer close(out)
+
+		if err := engine.Run(wCtx); err != nil && !errors.Is(err, context.Canceled) {
+			errCh <- fmt.Errorf("timewheel engine: %w", err)
+		}
+
+		logger.DebugContext(wCtx, "Stopped timewheel engine")
+	}()
+
+	go func() {
+		for p := range out {
+			if err := agentSvc.OnExpire(wCtx, p); err != nil {
+				logger.ErrorContext(wCtx, "service failed", logging.Error(err))
+			}
+		}
+
+		logger.DebugContext(wCtx, "Stopped expiry event loop")
 	}()
 
 	go func() {
@@ -173,15 +170,11 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 		if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 			errCh <- fmt.Errorf("http server: %w", err)
 		}
+
+		logger.DebugContext(wCtx, "Stopped HTTP server")
 	}()
 
-	logger.Info("Started Microsonde server", "address", cfg.Http.Address)
-
-	select {
-	case <-js.PublishAsyncComplete():
-	case <-time.After(5 * time.Second):
-		log.Println("timed out waiting for pending JetStream publishes")
-	}
+	logger.InfoContext(ctx, "Started Microsonde server", "address", cfg.Http.Address)
 
 	select {
 	case err := <-errCh:

@@ -30,6 +30,7 @@ type (
 		DB      DB      `koanf:"db"`
 		Logging Logging `koanf:"logging"`
 		Http    Http    `koanf:"http"`
+		Nats    Nats    `koanf:"nats"`
 		Alerts  Alerts  `koanf:"alerts"`
 	}
 
@@ -47,6 +48,10 @@ type (
 		MaxOpenConns    int           `koanf:"maxopenconns"`
 		MaxIdleConns    int           `koanf:"maxidleconns"`
 		ConnMaxLifetime time.Duration `koanf:"connmaxlifetime"`
+	}
+
+	Nats struct {
+		ShutdownTimeout time.Duration `koanf:"shutdowntimeout"`
 	}
 
 	Logging struct {
@@ -84,6 +89,7 @@ func Load(args []string) (*Config, error) {
 	f.Int("db-maxopenconns", 4, "DB max open connections")
 	f.Int("db-maxidleconns", 4, "DB max idle connections")
 	f.Duration("db-connmaxlifetime", 5*time.Minute, "DB connection max lifetime")
+	f.Duration("nats-shutdowntimeout", 10*time.Second, "NATS shutdown timeout")
 	f.String("alerts-subject", "microsonde.alerts", "Subject for alerts")
 
 	if err := f.Parse(args); err != nil {
