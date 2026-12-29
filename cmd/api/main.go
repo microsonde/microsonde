@@ -87,7 +87,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 	engine := timewheel.NewEngine(wheel, clock, out)
 
 	healthSvc := service.NewHealth(dbConn)
-	agentSvc := service.NewAgentService(engine, js, "test_subject")
+	agentSvc := service.NewAgentService(engine, js, cfg.Alerts.Subject)
 
 	errCh := make(chan error, 2)
 

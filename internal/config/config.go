@@ -30,6 +30,7 @@ type (
 		DB      DB      `koanf:"db"`
 		Logging Logging `koanf:"logging"`
 		Http    Http    `koanf:"http"`
+		Alerts  Alerts  `koanf:"alerts"`
 	}
 
 	Http struct {
@@ -50,6 +51,10 @@ type (
 
 	Logging struct {
 		Level slog.Level `koanf:"level"`
+	}
+
+	Alerts struct {
+		Subject string `koanf:"subject"`
 	}
 )
 
@@ -79,6 +84,7 @@ func Load(args []string) (*Config, error) {
 	f.Int("db-maxopenconns", 4, "DB max open connections")
 	f.Int("db-maxidleconns", 4, "DB max idle connections")
 	f.Duration("db-connmaxlifetime", 5*time.Minute, "DB connection max lifetime")
+	f.String("alerts-subject", "microsonde.alerts", "Subject for alerts")
 
 	if err := f.Parse(args); err != nil {
 		return nil, fmt.Errorf("parsing flags: %w", err)
