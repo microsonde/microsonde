@@ -72,7 +72,7 @@ func TestProcessor_Run(t *testing.T) {
 
 		assert.Equal(t, cfg.AgentID, got.AgentId)
 		assert.Equal(t, cfg.AgentVersion, got.AgentVersion)
-		assert.Equal(t, cfg.DeviceMetadata.Hostname, got.Hostname)
+		assert.Equal(t, cfg.DeviceMetadata.Hostname, *got.Hostname)
 		assert.Equal(t, &cfg.DeviceMetadata.OS, got.Os)
 		assert.Equal(t, &cfg.DeviceMetadata.Arch, got.Arch)
 		assert.Equal(t, interval.Nanoseconds(), got.Interval)

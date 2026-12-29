@@ -6,7 +6,7 @@ idiomatic_version_file_enable_tools = ["go"]
 
 [tools]
 "go:golang.org/x/vuln/cmd/govulncheck" = "1.10.0"
-"go:github.com/vektra/mockery/v3" = "v3.9.2"
+"go:github.com/vektra/mockery/v3" = "3.9.2"
 "github:hadolint/hadolint" = "2.15.1"
 "github:golangci/golangci-lint" = "2.15.0"
 "github:go-task/task" = "3.54.0"

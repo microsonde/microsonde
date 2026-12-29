@@ -156,15 +156,13 @@ func TestCommand(t *testing.T) {
 
 		assert.Equal(t, agentID, gotCfg.AgentID)
 		assert.Equal(t, "0.0.1", gotCfg.AgentVersion)
-		require.NotNil(t, gotCfg.Hostname)
-		assert.Equal(t, expectedHost, *gotCfg.Hostname)
-		require.NotNil(t, gotCfg.Os)
-		assert.Equal(t, runtime.GOOS, *gotCfg.Os)
-		require.NotNil(t, gotCfg.Arch)
-		assert.Equal(t, runtime.GOARCH, *gotCfg.Arch)
+		require.NotNil(t, gotCfg.DeviceMetadata)
+		assert.Equal(t, expectedHost, gotCfg.DeviceMetadata.Hostname)
+		assert.Equal(t, runtime.GOOS, gotCfg.DeviceMetadata.OS)
+		assert.Equal(t, runtime.GOARCH, gotCfg.DeviceMetadata.Arch)
 
 		assert.Equal(t,
-			reflect.ValueOf(heartbeat.CollectGopsutilMetrics).Pointer(),
+			reflect.ValueOf(sysinfo.GopsutilMetrics).Pointer(),
 			reflect.ValueOf(gotCollector).Pointer(),
 		)
 
@@ -218,12 +216,10 @@ func TestCommand(t *testing.T) {
 			context.Canceled,
 		)
 
-		assert.Nil(t, gotCfg.Hostname)
-		assert.Nil(t, gotCfg.Os)
-		assert.Nil(t, gotCfg.Arch)
+		assert.Nil(t, gotCfg.DeviceMetadata)
 
 		assert.Equal(t,
-			reflect.ValueOf(heartbeat.NoopMetrics).Pointer(),
+			reflect.ValueOf(sysinfo.NoopMetrics).Pointer(),
 			reflect.ValueOf(gotCollector).Pointer(),
 		)
 
