@@ -146,12 +146,10 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 	}()
 
 	var wg sync.WaitGroup
+	defer wg.Wait()
 
-	wCtx, wCancel := context.WithCancel(context.Background())
-	defer func() {
-		wCancel()
-		wg.Wait()
-	}()
+	wCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
 	wg.Go(func() {
 		defer close(out)
