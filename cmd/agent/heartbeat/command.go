@@ -34,7 +34,7 @@ func Command(builder ProcessorBuilder) *cli.Command {
 		Name:    "heartbeat",
 		Aliases: []string{"hb"},
 		Usage:   "Publish heartbeat to Microsonde API",
-		Action:  exec(builder),
+		Action:  execute(builder),
 		Version: "0.0.1",
 		Flags: []cli.Flag{
 			&cli.StringFlag{
@@ -101,7 +101,7 @@ func Command(builder ProcessorBuilder) *cli.Command {
 	}
 }
 
-func exec(builder ProcessorBuilder) func(ctx context.Context, cmd *cli.Command) error {
+func execute(builder ProcessorBuilder) func(ctx context.Context, cmd *cli.Command) error {
 	return func(ctx context.Context, cmd *cli.Command) error {
 		endpoint := strings.TrimRight(cmd.String(EndpointFlag), "/")
 		if u, err := url.Parse(endpoint); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {

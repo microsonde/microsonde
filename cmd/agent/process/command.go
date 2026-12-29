@@ -1,4 +1,4 @@
-package run
+package process
 
 import (
 	"context"
@@ -31,7 +31,7 @@ func Command(builder RunnerBuilder) *cli.Command {
 		Usage:     "Run a command and report job lifecycle events to Microsonde API",
 		ArgsUsage: "-- <command> [args...]",
 		Version:   "0.0.1",
-		Action:    exec(builder),
+		Action:    execute(builder),
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:     AgentIDFlag,
@@ -89,7 +89,7 @@ func Command(builder RunnerBuilder) *cli.Command {
 	}
 }
 
-func exec(builder RunnerBuilder) func(ctx context.Context, cmd *cli.Command) error {
+func execute(builder RunnerBuilder) func(ctx context.Context, cmd *cli.Command) error {
 	return func(ctx context.Context, cmd *cli.Command) error {
 		args := cmd.Args().Slice()
 		if len(args) == 0 {
@@ -143,11 +143,11 @@ func exec(builder RunnerBuilder) func(ctx context.Context, cmd *cli.Command) err
 
 		reporter := NewHTTPReporter(&http.Client{Timeout: clientTimeout}, endpoint, token)
 		cfg := Config{
-			AgentID:        agentID,
-			JobID:          jobID,
-			ReportTimeout:  clientTimeout,
-			WaitDelay:      waitDelay,
-			JobTimeout:     jobTimeout,
+			AgentID: agentID,
+			//JobID:          jobID,
+			ReportTimeout: clientTimeout,
+			WaitDelay:     waitDelay,
+			//JobTimeout:     jobTimeout,
 			OutputTail:     outputTail,
 			MaxOutputBytes: DefaultMaxOutputBytes,
 		}

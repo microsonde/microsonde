@@ -27,7 +27,7 @@ func Command() *cli.Command {
 		Name:    "sysinfo",
 		Aliases: []string{"info"},
 		Usage:   "Print host information and system metrics",
-		Action:  exec,
+		Action:  execute,
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
 				Name:    HostnameFlag,
@@ -51,7 +51,7 @@ func Command() *cli.Command {
 	}
 }
 
-func exec(ctx context.Context, cmd *cli.Command) error {
+func execute(ctx context.Context, cmd *cli.Command) error {
 	hostInfo, err := Info(WithHostname(cmd.Bool(HostnameFlag)))
 	if err != nil {
 		return fmt.Errorf("get host info: %w", err)

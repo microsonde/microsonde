@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"log/slog"
 	"net/http"
 	"os"
@@ -20,6 +21,8 @@ import (
 	"github.com/microsonde/microsonde/internal/logging"
 	"github.com/microsonde/microsonde/internal/service"
 	"github.com/microsonde/microsonde/web"
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	_ "modernc.org/sqlite"
@@ -54,13 +57,27 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 
 	dbConn, err := initDB(cfg.DB)
 	if err != nil {
-		return fmt.Errorf("init db: %w", err)
+		return fmt.Errorf("init DB: %w", err)
 	}
 	defer func() {
 		if cErr := dbConn.Close(); cErr != nil {
-			err = errors.Join(err, fmt.Errorf("close db: %w", cErr))
+			err = errors.Join(err, fmt.Errorf("close DB: %w", cErr))
 		}
 	}()
+
+	nc, err := nats.Connect(nats.DefaultURL)
+	if err != nil {
+		return fmt.Errorf("connect NATS: %w", err)
+	}
+
+	js, err := jetstream.New(nc, jetstream.WithPublishAsyncErrHandler(
+		func(_ jetstream.JetStream, msg *nats.Msg, err error) {
+			logger.ErrorContext(ctx, "async publish failed for %s: %v", msg.Subject, err)
+		},
+	))
+	if err != nil {
+		return fmt.Errorf("connect JetStream: %w", err)
+	}
 
 	wheel := timewheel.NewTimingWheel[service.TimerPayload](time.Second, 60, time.Now())
 	clock := timewheel.NewTickerClock(500 * time.Millisecond)
@@ -70,7 +87,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 	engine := timewheel.NewEngine(wheel, clock, out)
 
 	healthSvc := service.NewHealth(dbConn)
-	agentSvc := service.NewAgentService(engine)
+	agentSvc := service.NewAgentService(engine, js, "test_subject")
 
 	errCh := make(chan error, 2)
 
@@ -96,7 +113,9 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 							return
 						}
 
-						agentSvc.OnExpire(p)
+						if err := agentSvc.OnExpire(workerCtx, p); err != nil {
+							logger.ErrorContext(workerCtx, "service failed", logging.Error(err))
+						}
 					default:
 						return
 					}
@@ -106,7 +125,9 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 					return
 				}
 
-				agentSvc.OnExpire(p)
+				if err := agentSvc.OnExpire(workerCtx, p); err != nil {
+					logger.ErrorContext(workerCtx, "service failed", logging.Error(err))
+				}
 			}
 		}
 	})
@@ -155,6 +176,12 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 	}()
 
 	logger.Info("Started Microsonde server", "address", cfg.Http.Address)
+
+	select {
+	case <-js.PublishAsyncComplete():
+	case <-time.After(5 * time.Second):
+		log.Println("timed out waiting for pending JetStream publishes")
+	}
 
 	select {
 	case err := <-errCh:
