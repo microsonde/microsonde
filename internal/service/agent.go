@@ -1,7 +1,6 @@
 package service
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"sync"
@@ -69,12 +68,12 @@ func (a *AgentService) Heartbeat(input HeartbeatInput) error {
 	return nil
 }
 
-func (a *AgentService) OnExpire(ctx context.Context, payload TimerPayload) error {
+func (a *AgentService) OnExpire(payload TimerPayload) error {
 	if !a.removeEntry(payload) {
 		return nil
 	}
 
-	if err := a.sendAlert(ctx, payload); err != nil {
+	if err := a.sendAlert(payload); err != nil {
 		return err
 	}
 
@@ -95,10 +94,7 @@ func (a *AgentService) removeEntry(payload TimerPayload) bool {
 	return true
 }
 
-func (a *AgentService) sendAlert(ctx context.Context, payload TimerPayload) error {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-
+func (a *AgentService) sendAlert(payload TimerPayload) error {
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("marshal payload: %w", err)

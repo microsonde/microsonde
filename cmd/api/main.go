@@ -75,7 +75,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 
 	js, err := jetstream.New(nc, jetstream.WithPublishAsyncErrHandler(
 		func(_ jetstream.JetStream, msg *nats.Msg, err error) {
-			logger.ErrorContext(ctx, "async publish failed for",
+			logger.ErrorContext(ctx, "async publish failed",
 				slog.String("subject", msg.Subject),
 				logging.Error(err),
 			)
@@ -123,6 +123,32 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 	mainMux.HandleFunc("GET /docs", web.SwaggerUI(logger))
 	mainMux.Handle("/", api.HandlerFromMux(strictHandler, http.NewServeMux()))
 
+	var wg sync.WaitGroup
+	defer wg.Wait()
+
+	wCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	wg.Go(func() {
+		defer close(out)
+
+		if err := engine.Run(wCtx); err != nil && !errors.Is(err, context.Canceled) {
+			errCh <- fmt.Errorf("timewheel engine: %w", err)
+		}
+
+		logger.DebugContext(ctx, "Stopped timewheel engine")
+	})
+
+	wg.Go(func() {
+		for p := range out {
+			if err := agentSvc.OnExpire(p); err != nil {
+				logger.ErrorContext(ctx, "service failed", logging.Error(err))
+			}
+		}
+
+		logger.DebugContext(ctx, "Stopped expiry event loop")
+	})
+
 	server := http.Server{
 		Addr:         cfg.Http.Address,
 		Handler:      requestLogger(mainMux),
@@ -145,32 +171,6 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 		logger.InfoContext(ctx, "Stopped Microsonde server")
 	}()
 
-	var wg sync.WaitGroup
-	defer wg.Wait()
-
-	wCtx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	wg.Go(func() {
-		defer close(out)
-
-		if err := engine.Run(wCtx); err != nil && !errors.Is(err, context.Canceled) {
-			errCh <- fmt.Errorf("timewheel engine: %w", err)
-		}
-
-		logger.DebugContext(wCtx, "Stopped timewheel engine")
-	})
-
-	wg.Go(func() {
-		for p := range out {
-			if err := agentSvc.OnExpire(wCtx, p); err != nil {
-				logger.ErrorContext(wCtx, "service failed", logging.Error(err))
-			}
-		}
-
-		logger.DebugContext(wCtx, "Stopped expiry event loop")
-	})
-
 	go func() {
 		healthSvc.Toggle(true)
 
@@ -178,7 +178,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 			errCh <- fmt.Errorf("http server: %w", err)
 		}
 
-		logger.DebugContext(wCtx, "Stopped HTTP server")
+		logger.DebugContext(ctx, "Stopped HTTP server")
 	}()
 
 	logger.InfoContext(ctx, "Started Microsonde server", "address", cfg.Http.Address)
