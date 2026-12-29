@@ -13,6 +13,7 @@ import (
 	"github.com/knadh/koanf/providers/env/v2"
 	"github.com/knadh/koanf/providers/posflag"
 	"github.com/knadh/koanf/v2"
+	"github.com/nats-io/nats.go"
 	"github.com/spf13/pflag"
 )
 
@@ -51,6 +52,7 @@ type (
 	}
 
 	Nats struct {
+		Url             string        `koanf:"url"`
 		ShutdownTimeout time.Duration `koanf:"shutdowntimeout"`
 	}
 
@@ -89,6 +91,7 @@ func Load(args []string) (*Config, error) {
 	f.Int("db-maxopenconns", 4, "DB max open connections")
 	f.Int("db-maxidleconns", 4, "DB max idle connections")
 	f.Duration("db-connmaxlifetime", 5*time.Minute, "DB connection max lifetime")
+	f.String("nats-url", nats.DefaultURL, "NATS URL")
 	f.Duration("nats-shutdowntimeout", 10*time.Second, "NATS shutdown timeout")
 	f.String("alerts-subject", "microsonde.alerts", "Subject for alerts")
 

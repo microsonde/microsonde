@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -66,7 +67,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 		logger.DebugContext(ctx, "Closed DB connection")
 	}()
 
-	nc, err := nats.Connect(nats.DefaultURL)
+	nc, err := nats.Connect(cfg.Nats.Url)
 	if err != nil {
 		return fmt.Errorf("connect NATS: %w", err)
 	}
@@ -74,7 +75,10 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 
 	js, err := jetstream.New(nc, jetstream.WithPublishAsyncErrHandler(
 		func(_ jetstream.JetStream, msg *nats.Msg, err error) {
-			logger.ErrorContext(ctx, "async publish failed for %s: %v", msg.Subject, err)
+			logger.ErrorContext(ctx, "async publish failed for",
+				slog.String("subject", msg.Subject),
+				logging.Error(err),
+			)
 		},
 	))
 	if err != nil {
@@ -90,7 +94,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 		case <-js.PublishAsyncComplete():
 			logger.DebugContext(ctx, "Flushed JetStream messages")
 		case <-sCtx.Done():
-			err = errors.Join(err, fmt.Errorf("shutdown NATS: %w", ctx.Err()))
+			err = errors.Join(err, fmt.Errorf("shutdown NATS: %w", sCtx.Err()))
 		}
 	}()
 
@@ -141,10 +145,15 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 		logger.InfoContext(ctx, "Stopped Microsonde server")
 	}()
 
-	wCtx, wCancel := context.WithCancel(context.Background())
-	defer wCancel()
+	var wg sync.WaitGroup
 
-	go func() {
+	wCtx, wCancel := context.WithCancel(context.Background())
+	defer func() {
+		wCancel()
+		wg.Wait()
+	}()
+
+	wg.Go(func() {
 		defer close(out)
 
 		if err := engine.Run(wCtx); err != nil && !errors.Is(err, context.Canceled) {
@@ -152,9 +161,9 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 		}
 
 		logger.DebugContext(wCtx, "Stopped timewheel engine")
-	}()
+	})
 
-	go func() {
+	wg.Go(func() {
 		for p := range out {
 			if err := agentSvc.OnExpire(wCtx, p); err != nil {
 				logger.ErrorContext(wCtx, "service failed", logging.Error(err))
@@ -162,7 +171,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 		}
 
 		logger.DebugContext(wCtx, "Stopped expiry event loop")
-	}()
+	})
 
 	go func() {
 		healthSvc.Toggle(true)
