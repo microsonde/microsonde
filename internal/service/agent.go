@@ -37,11 +37,11 @@ type (
 	}
 )
 
-func NewAgentService(engine *timewheel.Engine[TimerPayload], js jetstream.JetStream, subject string) *AgentService {
+func NewAgentService(engine *timewheel.Engine[TimerPayload], js jetstream.JetStream, subjectPrefix string) *AgentService {
 	return &AgentService{
 		engine:  engine,
 		js:      js,
-		subject: subject,
+		subject: fmt.Sprintf("%s.alerts", subjectPrefix),
 		entries: make(map[uuid.UUID]agentEntry),
 	}
 }

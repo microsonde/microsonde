@@ -31,7 +31,7 @@ const (
 )
 
 func main() {
-	cfg, err := config.Load(os.Args[1:])
+	cfg, err := config.LoadAPI(os.Args[1:])
 	if err != nil {
 		panic(err)
 	}
@@ -47,13 +47,13 @@ func main() {
 	}
 }
 
-func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err error) {
+func run(ctx context.Context, cfg *config.APIConfig, logger *slog.Logger) (err error) {
 	swagger, err := api.GetSpec()
 	if err != nil {
 		return fmt.Errorf("loading swagger spec: %w", err)
 	}
 
-	dbConn, err := initDB(cfg.DB)
+	dbConn, err := initDB(cfg.DBClient)
 	if err != nil {
 		return fmt.Errorf("init DB: %w", err)
 	}
@@ -67,7 +67,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 		logger.DebugContext(ctx, "Closed DB connection")
 	}()
 
-	nc, err := nats.Connect(cfg.Nats.Url)
+	nc, err := nats.Connect(cfg.NatsClient.Url)
 	if err != nil {
 		return fmt.Errorf("connect NATS: %w", err)
 	}
@@ -87,7 +87,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 	defer func() {
 		logger.DebugContext(ctx, "Flushing JetStream messages")
 
-		sCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.Nats.ShutdownTimeout)
+		sCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.AlertPublisher.ShutdownTimeout)
 		defer cancel()
 
 		select {
@@ -106,7 +106,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 	engine := timewheel.NewEngine(wheel, clock, out)
 
 	healthSvc := service.NewHealth(dbConn)
-	agentSvc := service.NewAgentService(engine, js, cfg.Alerts.Subject)
+	agentSvc := service.NewAgentService(engine, js, cfg.AlertPublisher.SubjectPrefix)
 
 	errCh := make(chan error, 2)
 
@@ -150,16 +150,16 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 	})
 
 	server := http.Server{
-		Addr:         cfg.Http.Address,
+		Addr:         cfg.HttpServer.Address,
 		Handler:      requestLogger(mainMux),
-		ReadTimeout:  cfg.Http.ReadTimeout,
-		WriteTimeout: cfg.Http.WriteTimeout,
-		IdleTimeout:  cfg.Http.IdleTimeout,
+		ReadTimeout:  cfg.HttpServer.ReadTimeout,
+		WriteTimeout: cfg.HttpServer.WriteTimeout,
+		IdleTimeout:  cfg.HttpServer.IdleTimeout,
 	}
 	defer func() {
 		logger.DebugContext(ctx, "Stopping Microsonde server")
 
-		sCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.Http.ShutdownTimeout)
+		sCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.HttpServer.ShutdownTimeout)
 		defer cancel()
 
 		healthSvc.Toggle(false)
@@ -181,7 +181,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 		logger.DebugContext(ctx, "Stopped HTTP server")
 	}()
 
-	logger.InfoContext(ctx, "Started Microsonde server", "address", cfg.Http.Address)
+	logger.InfoContext(ctx, "Started Microsonde server", "address", cfg.HttpServer.Address)
 
 	select {
 	case err := <-errCh:
@@ -191,7 +191,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) (err erro
 	}
 }
 
-func initDB(cfg config.DB) (*sql.DB, error) {
+func initDB(cfg config.DBClient) (*sql.DB, error) {
 	conn, err := sql.Open(string(cfg.Driver), cfg.Dsn)
 	if err != nil {
 		return nil, err

@@ -27,15 +27,24 @@ const (
 type (
 	DBDriver string
 
-	Config struct {
-		DB      DB      `koanf:"db"`
-		Logging Logging `koanf:"logging"`
-		Http    Http    `koanf:"http"`
-		Nats    Nats    `koanf:"nats"`
-		Alerts  Alerts  `koanf:"alerts"`
+	APIConfig struct {
+		DBClient       DBClient       `koanf:"dbclient"`
+		Logging        Logging        `koanf:"logging"`
+		HttpServer     HttpServer     `koanf:"httpserver"`
+		NatsClient     NatsClient     `koanf:"natsclient"`
+		AlertPublisher AsyncPublisher `koanf:"alertpublisher"`
 	}
 
-	Http struct {
+	AlertConfig struct {
+		Logging               Logging               `koanf:"logging"`
+		Nats                  NatsClient            `koanf:"nats"`
+		AlertConsumer         StreamConsumer        `koanf:"alertconsumer"`
+		NotificationConsumer  StreamConsumer        `koanf:"notificationconsumer"`
+		NotificationPublisher AsyncPublisher        `koanf:"notificationpublisher"`
+		NotificationChannels  []NotificationChannel `koanf:"notificationchannels"`
+	}
+
+	HttpServer struct {
 		Address         string        `koanf:"address"`
 		ShutdownTimeout time.Duration `koanf:"shutdowntimeout"`
 		ReadTimeout     time.Duration `koanf:"readtimeout"`
@@ -43,7 +52,7 @@ type (
 		IdleTimeout     time.Duration `koanf:"idletimeout"`
 	}
 
-	DB struct {
+	DBClient struct {
 		Driver          DBDriver      `koanf:"driver"`
 		Dsn             string        `koanf:"dsn"`
 		MaxOpenConns    int           `koanf:"maxopenconns"`
@@ -51,17 +60,30 @@ type (
 		ConnMaxLifetime time.Duration `koanf:"connmaxlifetime"`
 	}
 
-	Nats struct {
-		Url             string        `koanf:"url"`
-		ShutdownTimeout time.Duration `koanf:"shutdowntimeout"`
+	NatsClient struct {
+		Url string `koanf:"url"`
 	}
 
 	Logging struct {
 		Level slog.Level `koanf:"level"`
 	}
 
-	Alerts struct {
-		Subject string `koanf:"subject"`
+	AsyncPublisher struct {
+		SubjectPrefix   string        `koanf:"subjectprefix"`
+		ShutdownTimeout time.Duration `koanf:"shutdowntimeout"`
+	}
+
+	StreamConsumer struct {
+		SubjectPrefix   string        `koanf:"subjectprefix"`
+		StreamName      string        `koanf:"streamname"`
+		HandlingTimeout time.Duration `koanf:"handlingtimeout"`
+		DrainTimeout    time.Duration `koanf:"draintimeout"`
+	}
+
+	NotificationChannel struct {
+		Enabled bool          `koanf:"enabled"`
+		Name    string        `koanf:"name"`
+		Timeout time.Duration `koanf:"timeout"`
 	}
 )
 
@@ -77,23 +99,43 @@ func (e *DBDriver) UnmarshalText(text []byte) error {
 	}
 }
 
-func Load(args []string) (*Config, error) {
-	ko := koanf.New(".")
-
+func LoadAlert(args []string) (*AlertConfig, error) {
 	f := pflag.NewFlagSet("config", pflag.ContinueOnError)
-	f.String("http-address", ":9119", "HTTP listen address")
-	f.Duration("http-shutdowntimeout", 30*time.Second, "HTTP shutdown timeout")
-	f.Duration("http-readtimeout", 5*time.Second, "HTTP read timeout")
-	f.Duration("http-writetimeout", 10*time.Second, "HTTP write timeout")
-	f.Duration("http-idletimeout", 60*time.Second, "HTTP idle timeout")
-	f.String("db-driver", "sqlite", "DB driver (sqlite, postgres)")
-	f.String("db-dsn", "file:microsonde.db", "DB DSN")
-	f.Int("db-maxopenconns", 4, "DB max open connections")
-	f.Int("db-maxidleconns", 4, "DB max idle connections")
-	f.Duration("db-connmaxlifetime", 5*time.Minute, "DB connection max lifetime")
+	f.String("logging-level", "info", "Log level (debug, info, warn, error)")
 	f.String("nats-url", nats.DefaultURL, "NATS URL")
-	f.Duration("nats-shutdowntimeout", 10*time.Second, "NATS shutdown timeout")
-	f.String("alerts-subject", "microsonde.alerts", "Subject for alerts")
+	f.String("notificationpublisher-subjectprefix", "microsonde", "Notification publisher subject prefix")
+	f.Duration("notificationpublisher-shutdowntimeout", 10*time.Second, "Notification publisher shutdown timeout")
+	f.String("notificationconsumer-subjectprefix", "microsonde", "Notification consumer subject prefix")
+	f.Duration("notificationconsumer-handlingtimeout", 10*time.Second, "Notification consumer handling timeout")
+	f.Duration("notificationconsumer-draintimeout", 30*time.Second, "Notification consumer drain timeout")
+	f.String("alertconsumer-streamname", "MICROSONDE_ALERT", "Alert consumer stream name")
+	f.String("alertconsumer-subjectprefix", "microsonde", "Alert consumer subject prefix")
+
+	return load[AlertConfig](args, f)
+}
+
+func LoadAPI(args []string) (*APIConfig, error) {
+	f := pflag.NewFlagSet("config", pflag.ContinueOnError)
+	f.String("logging-level", "info", "Log level (debug, info, warn, error)")
+	f.String("natsclient-url", nats.DefaultURL, "NATS clieantURL")
+	f.String("httpserver-address", ":9119", "HTTP server listen address")
+	f.Duration("httpserver-shutdowntimeout", 30*time.Second, "HTTP server shutdown timeout")
+	f.Duration("httpserver-readtimeout", 5*time.Second, "HTTP server read timeout")
+	f.Duration("httpserver-writetimeout", 10*time.Second, "HTTP server write timeout")
+	f.Duration("httpserver-idletimeout", 60*time.Second, "HTTP server idle timeout")
+	f.String("dbclient-driver", string(SQLiteDB), "DB client driver (sqlite, postgres)")
+	f.String("dbclient-dsn", "file:microsonde.db", "DB client DSN")
+	f.Int("dbclient-maxopenconns", 4, "DB client max open connections")
+	f.Int("dbclient-maxidleconns", 4, "DB client max idle connections")
+	f.Duration("dbclient-connmaxlifetime", 5*time.Minute, "DB client connection max lifetime")
+	f.String("alertpublisher-subjectprefix", "microsonde", "Alert publisher subject prefix")
+	f.Duration("alertpublisher-shutdowntimeout", 10*time.Second, "Alert publisher shutdown timeout")
+
+	return load[APIConfig](args, f)
+}
+
+func load[T any](args []string, f *pflag.FlagSet) (*T, error) {
+	ko := koanf.New(".")
 
 	if err := f.Parse(args); err != nil {
 		return nil, fmt.Errorf("parsing flags: %w", err)
@@ -118,8 +160,7 @@ func Load(args []string) (*Config, error) {
 		return nil, fmt.Errorf("load env config: %w", err)
 	}
 
-	var conf Config
-
+	var conf T
 	if err := ko.UnmarshalWithConf("", &conf, koanf.UnmarshalConf{
 		DecoderConfig: &mapstructure.DecoderConfig{
 			DecodeHook: mapstructure.ComposeDecodeHookFunc(
@@ -140,7 +181,7 @@ func Load(args []string) (*Config, error) {
 	return &conf, nil
 }
 
-func validate(conf Config) error {
+func validate[T any](conf T) error {
 	v := validator.New(validator.WithRequiredStructEnabled())
 	v.RegisterTagNameFunc(func(fld reflect.StructField) string {
 		tag, _, _ := strings.Cut(fld.Tag.Get("koanf"), ",")

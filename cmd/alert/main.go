@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/microsonde/microsonde/internal/config"
 	"github.com/microsonde/microsonde/internal/logging"
@@ -17,17 +18,18 @@ import (
 
 const (
 	component = "microsonde-alert"
-	stream    = "MICROSONDE_ALERT"
 )
 
 type ConsumerSpec struct {
-	Name    string
-	Subject string
-	Handler func(ctx context.Context, msg jetstream.Msg) error
+	Name            string
+	Subject         string
+	Handler         func(ctx context.Context, msg jetstream.Msg) error
+	HandlingTimeout time.Duration
+	DrainTimeout    time.Duration
 }
 
 func main() {
-	cfg, err := config.Load(os.Args[1:])
+	cfg, err := config.LoadAlert(os.Args[1:])
 	if err != nil {
 		panic(err)
 	}
@@ -43,7 +45,7 @@ func main() {
 	}
 }
 
-func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
+func run(ctx context.Context, cfg *config.AlertConfig, logger *slog.Logger) error {
 	nc, err := nats.Connect(cfg.Nats.Url)
 	if err != nil {
 		return fmt.Errorf("connect NATS: %w", err)
@@ -55,7 +57,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		return fmt.Errorf("connect JetStream: %w", err)
 	}
 
-	st, err := js.Stream(ctx, stream)
+	st, err := js.Stream(ctx, cfg.AlertConsumer.StreamName)
 	if err != nil {
 		return fmt.Errorf("get stream: %w", err)
 	}
@@ -63,43 +65,64 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	specs := []ConsumerSpec{
 		{
 			Name:    component,
-			Subject: "microsonde.>",
+			Subject: fmt.Sprintf("%s.alerts", cfg.AlertConsumer.SubjectPrefix),
 			Handler: func(ctx context.Context, msg jetstream.Msg) error {
-				logger.DebugContext(ctx, "received message",
-					slog.String("subject", msg.Subject()),
-					slog.String("data", string(msg.Data())),
-				)
+				logger.DebugContext(ctx, "received message", slog.String("subject", msg.Subject()))
 
-				channels := []string{"email", "slack"}
-				for _, ch := range channels {
-					subject := fmt.Sprintf("notify.%s", ch)
+				var pending []jetstream.PubAckFuture
+				for _, ch := range cfg.NotificationChannels {
+					if !ch.Enabled {
+						continue
+					}
 
-					if _, err := js.Publish(ctx, subject, msg.Data()); err != nil {
-						return fmt.Errorf("republish to %s: %w", ch, err)
+					subject := fmt.Sprintf("%s.%s", cfg.NotificationPublisher.SubjectPrefix, ch.Name)
+
+					f, err := js.PublishAsync(subject, msg.Data())
+					if err != nil {
+						return fmt.Errorf("publish to %s: %w", subject, err)
+					}
+
+					pending = append(pending, f)
+				}
+
+				for _, p := range pending {
+					select {
+					case <-p.Ok():
+					case err := <-p.Err():
+						return fmt.Errorf("publish to %s failed: %w", p.Msg().Subject, err)
+					case <-ctx.Done():
+						return fmt.Errorf("publish to %s interrupted: %w", p.Msg().Subject, ctx.Err())
 					}
 				}
 
 				return nil
 			},
+			DrainTimeout:    cfg.NotificationConsumer.DrainTimeout,
+			HandlingTimeout: cfg.NotificationConsumer.HandlingTimeout,
 		},
-		{
-			Name:    "notify-email",
-			Subject: "notify.email",
+	}
+
+	for _, ch := range cfg.NotificationChannels {
+		if !ch.Enabled {
+			continue
+		}
+
+		handlingTimeout := cfg.NotificationConsumer.HandlingTimeout
+		if ch.Timeout > 0 {
+			handlingTimeout = ch.Timeout
+		}
+
+		specs = append(specs, ConsumerSpec{
+			Name:    ch.Name,
+			Subject: fmt.Sprintf("%s.%s", cfg.NotificationConsumer.SubjectPrefix, ch.Name),
 			Handler: func(ctx context.Context, msg jetstream.Msg) error {
-				logger.InfoContext(ctx, "sending email", slog.String("data", string(msg.Data())))
-				// return sendEmail(ctx, msg.Data())
+				logger.DebugContext(ctx, "received message", slog.String("subject", msg.Subject()))
+
 				return nil
 			},
-		},
-		{
-			Name:    "notify-slack",
-			Subject: "notify.slack",
-			Handler: func(ctx context.Context, msg jetstream.Msg) error {
-				logger.InfoContext(ctx, "sending slack message", slog.String("data", string(msg.Data())))
-				// return sendSlack(ctx, msg.Data())
-				return nil
-			},
-		},
+			HandlingTimeout: handlingTimeout,
+			DrainTimeout:    cfg.NotificationConsumer.DrainTimeout,
+		})
 	}
 
 	g, gCtx := errgroup.WithContext(ctx)
@@ -130,15 +153,18 @@ func runConsumer(ctx context.Context, stream jetstream.Stream, spec ConsumerSpec
 	}
 
 	cc, err := cons.Consume(func(msg jetstream.Msg) {
-		if err := spec.Handler(ctx, msg); err != nil {
-			logger.ErrorContext(ctx, "failed to handle message",
+		hCtx, hCancel := context.WithTimeout(context.WithoutCancel(ctx), spec.HandlingTimeout)
+		defer hCancel()
+
+		if err := spec.Handler(hCtx, msg); err != nil {
+			logger.ErrorContext(hCtx, "failed to handle message",
 				slog.String("consumer", spec.Name),
 				slog.String("subject", msg.Subject()),
 				logging.Error(err),
 			)
 
 			if err := msg.Nak(); err != nil {
-				logger.ErrorContext(ctx, "failed to nak message",
+				logger.ErrorContext(hCtx, "failed to nak message",
 					slog.String("consumer", spec.Name),
 					slog.String("subject", msg.Subject()),
 					logging.Error(err),
@@ -149,7 +175,7 @@ func runConsumer(ctx context.Context, stream jetstream.Stream, spec ConsumerSpec
 		}
 
 		if err := msg.Ack(); err != nil {
-			logger.ErrorContext(ctx, "failed to ack message",
+			logger.ErrorContext(hCtx, "failed to ack message",
 				slog.String("consumer", spec.Name),
 				logging.Error(err),
 			)
@@ -169,6 +195,17 @@ func runConsumer(ctx context.Context, stream jetstream.Stream, spec ConsumerSpec
 	logger.InfoContext(ctx, "draining consumer", slog.String("consumer", spec.Name))
 
 	cc.Drain()
+
+	dCtx, dCancel := context.WithTimeout(context.WithoutCancel(ctx), spec.DrainTimeout)
+	defer dCancel()
+
+	select {
+	case <-cc.Closed():
+	case <-dCtx.Done():
+		logger.WarnContext(ctx, "Drain timeout reached, terminating consumer",
+			slog.String("consumer", spec.Name),
+		)
+	}
 
 	return nil
 }
